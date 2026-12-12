@@ -215,7 +215,8 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
         mirror=1 if opts.get("mirror") else 0, captions_style=captions, orientation=orientation,
         effects_enabled=1 if opts.get("effects", True) else 0,
         resolution=resolution, moments_per_clip=per_clip, moments_min=fewest, logo_json=dumps(logo),
-        extras_json=dumps({"intro": bool(opts.get("intro")), "outro": bool(opts.get("outro"))}),
+        extras_json=dumps({**(loads(project.get("extras_json"), None) or {}),
+                           "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro"))}),
         error=None, status="planning", status_message="Queued for planning", progress=0.0,
     )
     svc.queue.enqueue(project["user_id"], project["id"], "plan")

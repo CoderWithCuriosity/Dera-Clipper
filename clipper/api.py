@@ -30,11 +30,11 @@ import httpx
 
 from .branding import (
     BUMPER_EXTENSIONS, BUMPER_KINDS, BUMPER_MAX_BYTES, BUMPER_MAX_SECONDS, LOGO_MAX_BYTES, MOMENTS_MAX,
-    bumper_key, check_logo_file, logo_key,
+    bumper_key, check_logo_file, clean_logo, logo_key,
 )
 from .copy import load_copies
 from .llm import PRESETS
-from .media import ORIENTATIONS, RESOLUTIONS, MediaError
+from .media import ORIENTATIONS, RESOLUTIONS, MediaError, thumb_key
 from .pipeline import handlers as pipeline_handlers
 from .planner import clip_parts
 from .transcription.cloud import TRANSCRIPTION_PRESETS
@@ -104,6 +104,26 @@ class ClipSettingsBody(BaseModel):
     orientation: Optional[str] = None
     resolution: Optional[str] = None
     mirror: Optional[bool] = None
+    logo: Optional[LogoBody] = None   # this clip's logo only; unset keeps the clip's current logo
+
+
+class ThumbnailBody(BaseModel):
+    at: float = Field(ge=0, le=36000)  # seconds into the clip
+
+
+class ThumbOptionsBody(BaseModel):
+    page: int = Field(default=0, ge=0, le=50)  # each page is a new set of frames
+
+
+class CoverArea(BaseModel):
+    x: float = Field(ge=0, le=100)   # percent of the frame, from the left
+    y: float = Field(ge=0, le=100)   # percent of the frame, from the top
+    w: float = Field(gt=0, le=100)
+    h: float = Field(gt=0, le=100)
+
+
+class CoversBody(BaseModel):
+    areas: list[CoverArea] = Field(default_factory=list)
 
 
 class ProviderIn(BaseModel):
@@ -876,6 +896,7 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         ])
         s.storage.delete_prefix(f"uploads/{project_id}")
         s.storage.delete_prefix(f"clips/{project_id}")
+        s.storage.delete_prefix(f"thumbs/{project_id}")
         shutil.rmtree(settings.work_dir / project_id, ignore_errors=True)
         return {"deleted": True}
 
@@ -950,6 +971,11 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             opts["resolution"] = body.resolution
         if body.mirror is not None:
             opts["mirror"] = body.mirror
+        if body.logo is not None:
+            logo = clean_logo(body.logo.model_dump())
+            if logo["enabled"] and not s.storage.exists(logo_key(user["id"])):
+                raise HTTPException(400, "Upload your logo in Setup before adding it to clips")
+            opts["logo"] = logo
         _check_clip_options(opts.get("captions_style", "classic"), opts.get("orientation", "landscape"),
                             opts.get("resolution", "1080p"))
         s.db.run(
@@ -960,6 +986,90 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         s.set_project(project["id"], status="rendering", status_message="Regenerating a clip")
         s.queue.enqueue(user["id"], project["id"], "render", {"clip_id": clip_id})
         return {"queued": True, "clip_id": clip_id}
+
+    @app.get("/api/clips/{clip_id}/thumbnail")
+    def clip_thumbnail(clip_id: str, download: bool = False, user: dict = clip_media_dep,
+                       s: Services = svc_dep):
+        """The clip's thumbnail. It is made from the finished clip the first time it is asked for."""
+        clip = _clip_owned(s, clip_id, user)
+        if clip["status"] != "done" or not clip.get("output_key"):
+            raise HTTPException(404, "This clip is not ready")
+        key = thumb_key(clip["project_id"], clip["idx"])
+        if not s.storage.exists(key):
+            at = (loads(clip["settings_json"], {}) or {}).get("thumb_at")
+            _make_thumbnail(s, clip, key, at)
+        return _thumbnail_response(s, key, clip["idx"], download)
+
+    @app.post("/api/clips/{clip_id}/thumbnail")
+    def set_clip_thumbnail(clip_id: str, body: ThumbnailBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Choose the frame used as the thumbnail, by its time in the clip. It is remembered."""
+        clip = _clip_owned(s, clip_id, user)
+        if clip["status"] != "done" or not clip.get("output_key"):
+            raise HTTPException(409, "Finish the clip before choosing its thumbnail")
+        key = thumb_key(clip["project_id"], clip["idx"])
+        length = s.require_ffmpeg().probe(s.storage.local_path(clip["output_key"]))["duration"]
+        if body.at >= length:
+            raise HTTPException(400, f"Pick a time before the end of the clip ({length:.1f} s)")
+        opts = loads(clip["settings_json"], {}) or {}
+        opts["thumb_at"] = round(body.at, 2)
+        s.db.run("UPDATE clips SET settings_json = ?, updated_at = ? WHERE id = ?", (dumps(opts), now_iso(), clip_id))
+        _make_thumbnail(s, clip, key, body.at)
+        return {"at": round(body.at, 2), "thumb_url": _media_link(
+            s, user["id"], f"clip:{clip_id}", f"/api/clips/{clip_id}/thumbnail")}
+
+    @app.post("/api/clips/{clip_id}/thumbnail/options")
+    def thumbnail_options(clip_id: str, body: ThumbOptionsBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Six frames spread across the clip. Each page gives different frames. Pick one to use it."""
+        clip = _clip_owned(s, clip_id, user)
+        if clip["status"] != "done" or not clip.get("output_key"):
+            raise HTTPException(409, "Finish the clip before choosing its thumbnail")
+        length = s.require_ffmpeg().probe(s.storage.local_path(clip["output_key"]))["duration"]
+        base = _media_link(s, user["id"], f"clip:{clip_id}", f"/api/clips/{clip_id}/thumbnail/candidate")
+        options = [{"at": at, "url": f"{base}&at={at}"} for at in _candidate_times(length, body.page)]
+        return {"page": body.page, "options": options}
+
+    @app.get("/api/clips/{clip_id}/thumbnail/candidate")
+    def thumbnail_candidate(clip_id: str, at: float = 0.0, user: dict = clip_media_dep, s: Services = svc_dep):
+        """One frame from the clip at `at` seconds, for the options grid. Made once, then kept."""
+        clip = _clip_owned(s, clip_id, user)
+        if clip["status"] != "done" or not clip.get("output_key"):
+            raise HTTPException(404, "This clip is not ready")
+        if not 0 <= at <= 36000:
+            raise HTTPException(400, "Pick a time inside the clip")
+        at = round(at, 2)
+        key = f"thumbs/{clip['project_id']}/candidates/clip_{clip['idx']:02d}/{round(at * 100):07d}.jpg"
+        if not s.storage.exists(key):
+            _make_thumbnail(s, clip, key, at)
+        return _thumbnail_response(s, key, clip["idx"], False)
+
+    @app.get("/api/projects/{project_id}/frame")
+    def project_frame(project_id: str, at: float = 0.3, user: dict = user_dep, s: Services = svc_dep):
+        """One frame of the uploaded video, for drawing watermark covers. `at` is a share of the length (0 to 1)."""
+        project = _owned(s, "projects", project_id, user)
+        if not project.get("source_key") or not project.get("duration"):
+            raise HTTPException(404, "The video is not ready yet")
+        src = s.storage.local_path(project["source_key"])
+        when = min(max(0.0, at), 1.0) * max(0.0, project["duration"] - 0.5)
+        work = settings.work_dir / project_id
+        work.mkdir(parents=True, exist_ok=True)
+        dst = work / f"frame_{round(min(max(0.0, at), 1.0) * 1000):04d}.jpg"
+        s.require_ffmpeg().grab_frame(src, dst, when, max_width=1280)
+        return FileResponse(dst, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/projects/{project_id}/covers")
+    def save_covers(project_id: str, body: CoversBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Watermark covers for the whole project. Clips use them when they are next rendered."""
+        row = _owned(s, "projects", project_id, user)
+        if row["status"] in ACTIVE_STATES:
+            raise HTTPException(409, "Wait until the project finishes before changing the watermark covers")
+        if len(body.areas) > 10:
+            raise HTTPException(400, "Use at most 10 cover areas")
+        areas = [{"x": round(a.x, 2), "y": round(a.y, 2),
+                  "w": round(min(a.w, 100 - a.x), 2), "h": round(min(a.h, 100 - a.y), 2)} for a in body.areas]
+        extras = loads(row.get("extras_json"), None) or {}
+        extras["covers"] = areas
+        s.db.run("UPDATE projects SET extras_json = ?, updated_at = ? WHERE id = ?", (dumps(extras), now_iso(), project_id))
+        return {"covers": areas}
 
     @app.post("/api/clips/{clip_id}/copy/regenerate")
     def regenerate_copy(clip_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
@@ -1327,6 +1437,44 @@ def _serve_clip(svc: Services, clip: dict, attachment: bool):
     return FileResponse(path, media_type="video/mp4", headers={"Content-Disposition": f'inline; filename="{filename}"'})
 
 
+def _candidate_times(length: float, page: int) -> list[float]:
+    """Six times spread across the clip. Each page shifts them, so the next page shows new frames."""
+    if length <= 0:
+        return [0.0]
+    times = set()
+    for k in range(6):
+        share = ((k + 0.5 + page * 0.37) / 6) % 1.0
+        share = min(max(share, 0.04), 0.96)
+        times.add(round(share * length, 2))
+    return sorted(times)
+
+
+def _make_thumbnail(svc: Services, clip: dict, key: str, at) -> None:
+    """Save a still from the finished clip. Without a chosen time, it is taken a second in."""
+    src = svc.storage.local_path(clip["output_key"])
+    ff = svc.require_ffmpeg()
+    if at is None:
+        at = 1.0
+    length = ff.probe(src)["duration"]
+    at = min(max(0.0, float(at)), max(0.0, length - 0.1))
+    work = svc.settings.work_dir / "thumbs"
+    work.mkdir(parents=True, exist_ok=True)
+    tmp = work / f"{clip['id']}.jpg"
+    try:
+        ff.grab_frame(src, tmp, at, max_width=640)
+        svc.storage.put_file(key, tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _thumbnail_response(svc: Services, key: str, idx: int, download: bool):
+    path = svc.storage.local_path(key)
+    filename = f"clip_{idx:02d}_thumbnail.jpg"
+    if download:
+        return FileResponse(path, media_type="image/jpeg", filename=filename)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 def check_transcription_provider(settings: Settings, row: dict) -> str:
     """Check the key with a cheap authenticated request that does not use any audio."""
     if row["preset"] == "aws_transcribe":
@@ -1432,6 +1580,8 @@ def _clip_rows(svc: Services, project_id: str) -> list[dict]:
             "provider_used": r["provider_used"], "settings": loads(r["settings_json"], {}),
             "effects": loads(r["effects_json"], []), "views": r["views"], "likes": r["likes"],
             **_clip_copy_view(load_copies(r.get("texts_json"))),
+            "thumb_at": (loads(r["settings_json"], {}) or {}).get("thumb_at"),
+            "thumb_url": _media_link(svc, owner, f"clip:{r['id']}", f"/api/clips/{r['id']}/thumbnail") if r["status"] == "done" else None,
             "video_url": _media_link(svc, owner, f"clip:{r['id']}", f"/api/clips/{r['id']}/video") if r["status"] == "done" else None,
             "download_url": _media_link(svc, owner, f"clip:{r['id']}", f"/api/clips/{r['id']}/download") if r["status"] == "done" else None,
         })

@@ -114,6 +114,13 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - Docker image: written, not built.
 - Interface: tested in jsdom (every page loads with no runtime errors, sign-in works). Not checked visually in a real browser.
 
+## Per-clip tools
+
+- Vertical and square no longer zoom in. The picture fits inside the frame over a blurred copy of itself (`fit_chains` in `clipper/media.py`).
+- Each clip has an "Edit this clip" panel: captions (including No captions), orientation, mirror, its own logo (on or off, position, size, opacity), and the thumbnail. "Apply to this clip" re-makes only that clip.
+- Thumbnails: one JPEG per clip, made on first request. Choose the frame by time, download it, or use "More thumbnail options" for six frames to pick from. Stored at `thumbs/<project>/clip_NN.jpg`.
+- Watermark cover: boxes drawn over one frame of the uploaded video, applied with FFmpeg `delogo` before scaling. Saved on the project (`extras_json.covers`). Works on static logos only. Clips use it when rendered, so regenerate to apply.
+
 ## Server operations (added with the worker split)
 
 - Two services: `clipper` (website, `CLIPPER_RUN_WORKER=false`) and `clipper-worker` (`python -m clipper worker`, Nice 10, CPUQuota 170%, MemoryMax 2800M). Worker concurrency comes from `CLIPPER_WORKER_CONCURRENCY=4`, with `CLIPPER_HEAVY_JOBS=1` (transcribing and rendering, one at a time) and `CLIPPER_LIGHT_JOBS=3` (planning and downloads). Set these in `/etc/clipper/clipper.env`.

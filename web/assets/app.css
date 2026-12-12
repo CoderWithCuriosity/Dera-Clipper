@@ -483,3 +483,24 @@ details.fold > summary:focus-visible { outline: 2px solid var(--primary); outlin
 .copy-history { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .copy-history li { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .copy-history li.on { border-color: var(--primary); background: var(--primary-soft); }
+
+/* Watermark cover: the frame you draw on. Boxes are placed in percent of the frame. */
+.cover-wrap { position: relative; width: 100%; max-width: 640px; background: #000; border-radius: 10px;
+  overflow: hidden; touch-action: none; user-select: none; cursor: crosshair; }
+.cover-wrap img { display: block; width: 100%; height: auto; pointer-events: none; }
+#coverBoxes { position: absolute; inset: 0; pointer-events: none; }
+.cover-box { position: absolute; box-sizing: border-box; border: 2px solid #e5484d; background: rgba(229, 72, 77, .22); pointer-events: auto; }
+.cover-box.temp { border-style: dashed; }
+.cover-x { position: absolute; top: -11px; right: -11px; width: 22px; height: 22px; border-radius: 50%; border: 0;
+  background: #e5484d; color: #fff; font-size: 15px; line-height: 22px; text-align: center; padding: 0; cursor: pointer; }
+
+/* Per-clip thumbnail. */
+.thumb-tool { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+.thumb-img { width: 160px; max-width: 100%; border-radius: 8px; display: block; background: #111; }
+
+/* Thumbnail options: a grid of frames from the clip. Click one to use it. */
+.thumb-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 520px; width: 100%; }
+.thumb-grid:empty { display: none; }
+.thumb-opt { margin: 0; }
+.thumb-opt img { width: 100%; display: block; border-radius: 6px; cursor: pointer; border: 2px solid transparent; background: #111; }
+.thumb-opt img:hover { border-color: #888; }

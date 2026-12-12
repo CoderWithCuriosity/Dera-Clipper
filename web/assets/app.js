@@ -549,10 +549,21 @@
           </div>
         </form></details>` : "";
 
+      const coverCard = project.has_transcript ? `
+        <details class="card fold" open>
+        <summary class="card-head fold-head"><div class="row"><div class="bubble">${icon("sliders")}</div>
+            <div><h2>Watermark cover</h2><div class="desc">Hide a watermark that is already on this video. Draw a box over each one.</div></div></div></summary>
+        <div class="stack">
+          <div class="row" style="gap:10px"><label for="coverAt" style="margin:0">Frame</label><input type="range" id="coverAt" min="0" max="100" value="30" style="flex:1;max-width:360px"></div>
+          <div class="cover-wrap" id="coverWrap"><img id="coverImg" alt="A frame from the video" draggable="false"><div id="coverBoxes"></div></div>
+          <p class="field-hint">Drag on the frame to draw a box. Click the × on a box to remove it. This works best for a small logo in one place. A moving or busy watermark leaves a soft smudge. Only use it on videos you own or have permission to edit.</p>
+          <div class="row"><button type="button" id="coverSave">${icon("check")} Save covers</button><button type="button" class="secondary" id="coverClear">Clear all</button><span class="small muted">Clips use the covers when they are made. Regenerate clips to apply them.</span></div>
+        </div></details>` : "";
+
       const clips = (project.clips || []).map((c) => `
         <article class="card clip">
           <div class="clip-media">
-            ${c.video_url ? `<video controls preload="metadata" playsinline src="${esc(c.video_url)}"></video>`
+            ${c.video_url ? `<video controls preload="metadata" playsinline ${c.thumb_url ? `poster="${esc(c.thumb_url)}"` : ""} src="${esc(c.video_url)}"></video>`
               : `<div class="media-placeholder">${c.status === "failed" ? `<span class="badge bad">Failed</span>` : `<span class="badge work">Rendering</span>`}</div>`}
           </div>
           <div class="clip-meta">
@@ -588,14 +599,26 @@
               <div><label for="l_${esc(c.id)}">Likes</label><input id="l_${esc(c.id)}" data-likes="${esc(c.id)}" type="number" min="0" value="${esc(c.likes == null ? "" : c.likes)}"></div>
               <button class="secondary sm" data-save-metrics="${esc(c.id)}">${icon("check")} Save results</button>
             </div></details>` : ""}
-            ${c.status !== "pending" && c.status !== "rendering" ? `<details class="fold"><summary>Tools</summary>
-            <div class="clip-tools">
-              <div class="row">
-                <select data-r-caps="${esc(c.id)}" aria-label="Captions">${optionList(CAPTION_OPTIONS, (c.settings || {}).captions_style)}</select>
-                <select data-r-orient="${esc(c.id)}" aria-label="Orientation">${optionList(ORIENTATION_OPTIONS, (c.settings || {}).orientation)}</select>
-                <label class="check"><input type="checkbox" data-r-mirror="${esc(c.id)}" ${(c.settings || {}).mirror ? "checked" : ""}> Mirror</label>
+            ${c.status === "done" || c.status === "failed" ? `<details class="fold"><summary>Edit this clip</summary>
+            <div class="clip-tools stack">
+              <p class="field-hint">Changes re-make this clip only. The other clips are not touched.</p>
+              <div class="field-grid" style="gap:10px">
+                <div><label for="r_caps_${esc(c.id)}">Captions</label><select id="r_caps_${esc(c.id)}">${optionList(CAPTION_OPTIONS, (c.settings || {}).captions_style)}</select></div>
+                <div><label for="r_orient_${esc(c.id)}">Orientation</label><select id="r_orient_${esc(c.id)}">${optionList(ORIENTATION_OPTIONS, (c.settings || {}).orientation)}</select></div>
               </div>
-              <div><button class="secondary sm" data-regen="${esc(c.id)}">${icon("refresh")} Regenerate this clip</button></div>
+              <label class="check"><input type="checkbox" id="r_mirror_${esc(c.id)}" ${(c.settings || {}).mirror ? "checked" : ""}> Mirror the video</label>
+              ${logoBlock(`c_${c.id}`, (c.settings || {}).logo || logoCfg, logoRes.logo, `#r_orient_${c.id}`)}
+              ${c.status === "done" ? `<div class="thumb-tool">
+                <img class="thumb-img" id="thumb_${esc(c.id)}" src="${esc(c.thumb_url)}" alt="Thumbnail of clip ${c.idx}">
+                <div class="stack" style="margin-top:0">
+                  <label for="thumb_at_${esc(c.id)}">Thumbnail at (seconds into the clip)</label>
+                  <input type="number" id="thumb_at_${esc(c.id)}" min="0" step="0.5" value="${esc(c.thumb_at == null ? 1 : c.thumb_at)}" style="max-width:140px">
+                  <div class="row"><button type="button" class="secondary sm" data-thumb-set="${esc(c.id)}">${icon("refresh")} Set thumbnail</button>
+                  <a class="btn secondary sm" href="${esc(c.thumb_url)}&download=1">${icon("download")} Download thumbnail</a>
+                  <button type="button" class="secondary sm" data-thumb-more="${esc(c.id)}">${icon("sparkle")} More thumbnail options</button></div>
+                  <div class="thumb-grid" id="thumbopts_${esc(c.id)}"></div>
+                </div></div>` : ""}
+              <div><button class="sm" data-regen="${esc(c.id)}">${icon("refresh")} Apply to this clip</button></div>
             </div></details>` : ""}
           </div>
         </article>`).join("");
@@ -612,11 +635,14 @@
         </div>
         <section class="card stack" id="statusBox" style="margin-bottom:18px">${statusHtml(project)}</section>
         ${settingsForm}
+        ${coverCard}
         ${clips ? `<div class="page-head" style="margin:28px 0 14px"><div><h2>Clips</h2><p>${done} of ${project.clips.length} ready</p></div></div><div class="clip-list">${clips}</div>` : ""}`);
 
       if (project.has_transcript) {
         wireMix("g");
         wireLogo("g", logoRes.logo);
+        (project.clips || []).forEach((c) => { if (c.status === "done" || c.status === "failed") wireLogo(`c_${c.id}`, logoRes.logo); });
+        wireCovers(id, project);
         document.getElementById("genForm").addEventListener("submit", async (ev) => {
           ev.preventDefault();
           try {
@@ -667,12 +693,56 @@
       app.querySelectorAll("[data-regen]").forEach((btn) => btn.addEventListener("click", async () => {
         const cid = btn.dataset.regen;
         const body = {
-          captions_style: document.querySelector(`[data-r-caps="${cid}"]`).value,
-          orientation: document.querySelector(`[data-r-orient="${cid}"]`).value,
-          mirror: document.querySelector(`[data-r-mirror="${cid}"]`).checked,
+          captions_style: document.getElementById(`r_caps_${cid}`).value,
+          orientation: document.getElementById(`r_orient_${cid}`).value,
+          mirror: document.getElementById(`r_mirror_${cid}`).checked,
+          logo: readLogo(`c_${cid}`),
         };
+        btn.disabled = true;
         try { await api(`/clips/${encodeURIComponent(cid)}/regenerate`, { method: "POST", json: body }); toast("Clip queued"); render(); }
-        catch (err) { toast(err.message); }
+        catch (err) { toast(err.message); btn.disabled = false; }
+      }));
+      // Thumbnail options: a fresh set of six frames each time, and a click on one makes it the thumbnail.
+      const thumbPage = {};
+      const setThumbAt = async (cid, at) => {
+        const res = await api(`/clips/${encodeURIComponent(cid)}/thumbnail`, { method: "POST", json: { at } });
+        const img = document.getElementById(`thumb_${cid}`);
+        if (img) img.src = res.thumb_url + "&v=" + Date.now();
+        const input = document.getElementById(`thumb_at_${cid}`);
+        if (input) input.value = res.at;
+        toast("Thumbnail updated");
+      };
+      app.querySelectorAll("[data-thumb-more]").forEach((btn) => btn.addEventListener("click", async () => {
+        const cid = btn.dataset.thumbMore;
+        const page = thumbPage[cid] || 0;
+        thumbPage[cid] = page + 1;
+        btn.disabled = true;
+        try {
+          const res = await api(`/clips/${encodeURIComponent(cid)}/thumbnail/options`, { method: "POST", json: { page } });
+          const grid = document.getElementById(`thumbopts_${cid}`);
+          grid.innerHTML = res.options.map((o) => `
+            <figure class="thumb-opt"><img src="${esc(o.url)}" data-at="${o.at}" alt="Frame at ${o.at.toFixed(1)} seconds" loading="lazy">
+              <figcaption class="tiny muted">${o.at.toFixed(1)} s</figcaption></figure>`).join("");
+          grid.onclick = async (ev) => {
+            const img = ev.target.closest("img[data-at]");
+            if (!img) return;
+            try { await setThumbAt(cid, Number(img.dataset.at)); } catch (err) { toast(err.message); }
+          };
+        } catch (err) { toast(err.message); }
+        btn.disabled = false;
+      }));
+      app.querySelectorAll("[data-thumb-set]").forEach((btn) => btn.addEventListener("click", async () => {
+        const cid = btn.dataset.thumbSet;
+        const at = Number(document.getElementById(`thumb_at_${cid}`).value);
+        if (!(at >= 0)) { toast("Enter a time in seconds"); return; }
+        btn.disabled = true;
+        try {
+          const res = await api(`/clips/${encodeURIComponent(cid)}/thumbnail`, { method: "POST", json: { at } });
+          const img = document.getElementById(`thumb_${cid}`);
+          if (img) img.src = res.thumb_url + "&v=" + Date.now();
+          toast("Thumbnail updated");
+        } catch (err) { toast(err.message); }
+        btn.disabled = false;
       }));
       app.querySelectorAll("[data-save-metrics]").forEach((btn) => btn.addEventListener("click", async () => {
         const cid = btn.dataset.saveMetrics;
@@ -854,6 +924,80 @@
 
   function optionList(options, selected) {
     return options.map(([val, label]) => `<option value="${esc(val)}" ${val === selected ? "selected" : ""}>${esc(label)}</option>`).join("");
+  }
+
+  // -- watermark covers ---------------------------------------------------------------------
+  // Boxes drawn over one frame of the uploaded video. The server smooths them out before the
+  // clips are cut. Positions are stored as percentages of the frame, so they match any resolution.
+  function wireCovers(projectId, project) {
+    const wrap = document.getElementById("coverWrap");
+    const img = document.getElementById("coverImg");
+    const boxes = document.getElementById("coverBoxes");
+    const at = document.getElementById("coverAt");
+    if (!wrap) return;
+    let areas = ((project.extras && project.extras.covers) || []).map((a) => ({ ...a }));
+    let drag = null;
+
+    const draw = (temp) => {
+      const list = temp ? [...areas, temp] : areas;
+      boxes.innerHTML = list.map((a, i) => {
+        const isTemp = !!temp && i === list.length - 1;
+        return `<div class="cover-box${isTemp ? " temp" : ""}" style="left:${a.x}%;top:${a.y}%;width:${a.w}%;height:${a.h}%">${isTemp ? "" : `<button type="button" class="cover-x" data-cover-del="${i}" aria-label="Remove this box">×</button>`}</div>`;
+      }).join("");
+    };
+    const load = async () => {
+      const headers = session.token ? { Authorization: "Bearer " + session.token } : {};
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/frame?at=${Number(at.value) / 100}`,
+          { headers, credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error("no frame");
+        const old = img.src;
+        img.src = URL.createObjectURL(await res.blob());
+        if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+      } catch (_) { toast("Could not read a frame from the video"); }
+    };
+    const point = (ev) => {
+      const r = img.getBoundingClientRect();
+      return {
+        x: Math.min(100, Math.max(0, (ev.clientX - r.left) / r.width * 100)),
+        y: Math.min(100, Math.max(0, (ev.clientY - r.top) / r.height * 100)),
+      };
+    };
+    const boxFrom = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+    wrap.addEventListener("pointerdown", (ev) => {
+      if (ev.target.closest(".cover-x") || !img.src) return;
+      drag = point(ev);
+      wrap.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+    });
+    wrap.addEventListener("pointermove", (ev) => { if (drag) draw(boxFrom(drag, point(ev))); });
+    const finish = (ev, cancelled) => {
+      if (!drag) return;
+      const box = boxFrom(drag, point(ev));
+      drag = null;
+      if (!cancelled && box.w >= 1 && box.h >= 1 && areas.length < 10) areas.push(box);
+      draw();
+    };
+    wrap.addEventListener("pointerup", (ev) => finish(ev, false));
+    wrap.addEventListener("pointercancel", (ev) => finish(ev, true));
+    boxes.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-cover-del]");
+      if (!btn) return;
+      areas.splice(Number(btn.dataset.coverDel), 1);
+      draw();
+    });
+    at.addEventListener("change", load);
+    document.getElementById("coverClear").addEventListener("click", () => { areas = []; draw(); });
+    document.getElementById("coverSave").addEventListener("click", async () => {
+      try {
+        const res = await api(`/projects/${encodeURIComponent(projectId)}/covers`, { method: "PUT", json: { areas } });
+        areas = res.covers;
+        draw();
+        toast("Covers saved. Regenerate the clips to apply them.");
+      } catch (err) { toast(err.message); }
+    });
+    draw();
+    load();
   }
 
   // -- batches ---------------------------------------------------------------------------------

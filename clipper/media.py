@@ -15,6 +15,8 @@ ORIENTATIONS = ("landscape", "vertical", "square")
 RESOLUTIONS = ("1080p", "720p")
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 _AUDIO_RE = re.compile(r"Stream #\d+:\d+.*?: Audio:")
+_VIDEO_SIZE_RE = re.compile(r"Stream #\d+:\d+.*?: Video:.*?,\s*(\d{2,5})x(\d{2,5})")
+_ROTATION_RE = re.compile(r"rotation of (-?\d+(?:\.\d+)?) degrees")
 
 
 class MediaError(RuntimeError):
@@ -69,6 +71,52 @@ def find_ffmpeg(settings: Settings) -> Optional[str]:
         return None
 
 
+def fit_chains(width: int, height: int, *, mirror: bool = False, cover: Sequence[tuple[int, int, int, int]] = (),
+               source: str = "", target: str = "") -> list[str]:
+    """The filter chains that frame a video without zooming in. The picture is scaled to fit
+    inside the frame, and the same picture, blurred and filled to the frame, sits behind it.
+    Landscape in a vertical frame therefore shows the whole picture with soft bars, instead of
+    cropping most of it away. Cover rectangles (x, y, w, h in source pixels) are smoothed out
+    first, before any scaling. `source` and `target` are filtergraph labels; leave them empty
+    for a plain -vf filter."""
+    cover_part = "".join(f"delogo=x={x}:y={y}:w={w}:h={h}," for x, y, w, h in cover)
+    bw, bh = max(2, width // 8), max(2, height // 8)
+    flip = ",hflip" if mirror else ""
+    return [
+        f"{source}{cover_part}split=2[fg][bg]",
+        f"[bg]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},boxblur=3:1,"
+        f"scale={width}:{height},setsar=1[bgb]",
+        f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2[fgs]",
+        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2{flip}{target}",
+    ]
+
+
+def cover_boxes(areas: Sequence[dict], src_w: int, src_h: int) -> list[tuple[int, int, int, int]]:
+    """Turn cover areas (percent of the frame, x, y, w, h) into pixel boxes on the source video.
+    delogo needs a box at least 1 pixel from the edges, so boxes are nudged in to fit."""
+    boxes = []
+    if not src_w or not src_h:
+        return boxes
+    for area in areas or []:
+        try:
+            x = round(float(area["x"]) / 100 * src_w)
+            y = round(float(area["y"]) / 100 * src_h)
+            w = round(float(area["w"]) / 100 * src_w)
+            h = round(float(area["h"]) / 100 * src_h)
+        except (KeyError, TypeError, ValueError):
+            continue
+        x, y = max(1, x), max(1, y)
+        w, h = min(w, src_w - x - 2), min(h, src_h - y - 2)
+        if w >= 4 and h >= 4:
+            boxes.append((x, y, w, h))
+    return boxes
+
+
+def thumb_key(project_id: str, idx: int) -> str:
+    return f"thumbs/{project_id}/clip_{idx:02d}.jpg"
+
+
+
 class Ffmpeg:
     def __init__(self, binary: str, timeout: int = 60 * 60):
         self.binary = binary
@@ -100,7 +148,16 @@ class Ffmpeg:
             raise MediaError("Could not read this file. It may be corrupt or not a video.")
         h, m, s = match.groups()
         duration = int(h) * 3600 + int(m) * 60 + float(s)
-        return {"duration": duration, "has_audio": bool(_AUDIO_RE.search(text))}
+        width, height = 0, 0
+        size = _VIDEO_SIZE_RE.search(text)
+        if size:
+            width, height = int(size.group(1)), int(size.group(2))
+            # A phone video turned on its side: ffmpeg shows it upright, so the frame is swapped.
+            turn = _ROTATION_RE.search(text)
+            if turn and abs(abs(float(turn.group(1))) % 360 - 90) < 1:
+                width, height = height, width
+        return {"duration": duration, "has_audio": bool(_AUDIO_RE.search(text)),
+                "width": width, "height": height}
 
     def image_to_png(self, src: Path, dst: Path, max_width: int = 1200) -> Path:
         """Convert a logo to PNG (keeping transparency), no wider than max_width."""
@@ -108,6 +165,14 @@ class Ffmpeg:
                          timeout=120)
         if proc.returncode != 0 or not dst.exists():
             raise MediaError("That image could not be read")
+        return dst
+
+    def grab_frame(self, src: Path, dst: Path, at: float, max_width: int = 640) -> Path:
+        """One still image (JPEG) from the video at `at` seconds, no wider than max_width."""
+        proc = self._run(["-ss", f"{max(0.0, at):.3f}", "-i", str(src), "-frames:v", "1",
+                          "-vf", f"scale='min({max_width},iw)':-2", "-q:v", "3", str(dst)], timeout=120)
+        if proc.returncode != 0 or not dst.exists():
+            raise MediaError("Could not read a frame from this video at that time")
         return dst
 
     def extract_audio(self, src: Path, dst: Path) -> Path:
@@ -145,6 +210,7 @@ class Ffmpeg:
         effects: Sequence[Effect] = (),
         ducking_source_is_speech: bool = True,
         logo: Optional[Logo] = None,
+        cover: Sequence[tuple[int, int, int, int]] = (),
     ) -> Path:
         """Cut [start, end] from src and produce a finished MP4 in the chosen frame size."""
         duration = max(0.1, end - start)
@@ -153,13 +219,8 @@ class Ffmpeg:
 
         inputs: list[str] = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(src)]
         index = 1
-        chains: list[str] = []
-
-        # Video: scale to cover the frame, centre-crop, optional mirror, optional captions.
-        video = f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
-        if mirror:
-            video += ",hflip"
-        chains.append(video + "[vbase]")
+        chains: list[str] = fit_chains(width, height, mirror=mirror, cover=cover,
+                                       source="[0:v]", target="[vbase]")
         last_video = "[vbase]"
 
         broll = [e for e in effects if e.kind == "broll"]
@@ -254,6 +315,7 @@ class Ffmpeg:
         logo: Optional[Logo] = None,
         intro: Optional[Path] = None,
         outro: Optional[Path] = None,
+        cover: Sequence[tuple[int, int, int, int]] = (),
     ) -> Path:
         """Join several moments from one video into one clip, in the order given. Each moment
         is cut and framed first, the parts are joined without re-encoding, and the joined clip
@@ -264,9 +326,8 @@ class Ffmpeg:
         width, height = frame_size(orientation, resolution)
         parts_dir = work_dir / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
-        frame = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
-        if mirror:
-            frame += ",hflip"
+        # Only the source moments get the cover; the intro and outro are already finished videos.
+        frame = ";".join(fit_chains(width, height, mirror=mirror, cover=cover))
 
         # Every part uses the same frame rate, sample rate and channels, so they join without re-encoding.
         common = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30"]
@@ -280,11 +341,12 @@ class Ffmpeg:
             self._check(self._run(args, cwd=parts_dir, timeout=max(600, int(duration * 20))), "Part rendering")
             return part
 
+        frame_plain = ";".join(fit_chains(width, height, mirror=mirror))
         parts: list[Path] = []
         total = 0.0
         if intro is not None:
             length = self.probe(intro)["duration"]
-            parts.append(encode("intro.mp4", ["-i", str(intro)], length, frame, has_audio))
+            parts.append(encode("intro.mp4", ["-i", str(intro)], length, frame_plain, has_audio))
             total += length
         for n, (start, end) in enumerate(ranges):
             duration = max(0.1, end - start)
@@ -294,7 +356,7 @@ class Ffmpeg:
             total += duration
         if outro is not None:
             length = self.probe(outro)["duration"]
-            parts.append(encode("outro.mp4", ["-i", str(outro)], length, frame, has_audio))
+            parts.append(encode("outro.mp4", ["-i", str(outro)], length, frame_plain, has_audio))
             total += length
 
         listing = parts_dir / "parts.txt"

@@ -12,7 +12,7 @@ from urllib.parse import unquote, urljoin, urlparse
 import httpx
 
 from .db import dumps, loads, new_id, now_iso
-from .media import MediaError, frame_size
+from .media import MediaError, cover_boxes, frame_size, thumb_key
 from .planner import HEURISTIC, clip_parts, draw_sizes, group_highlights, plan_moments
 from .security import SecurityError, check_upload_header, is_platform_link, validate_link
 from .services import Services
@@ -390,15 +390,20 @@ def handle_render(svc: Services, job: dict) -> None:
             captions = build_mix_captions_ass(transcript.segments, transcript.words, parts, width, height, style,
                                               lead=lead)
         local = svc.storage.local_path(p["source_key"])
-        has_audio = ff.probe(local)["has_audio"]
+        info = ff.probe(local)
+        has_audio = info["has_audio"]
         logo = _resolve_logo(svc, p["user_id"], opts.get("logo"))
+        # Watermark covers are read from the project when a clip is rendered, so the latest
+        # areas apply to every clip made or regenerated after they were saved.
+        covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
+                             info["width"], info["height"])
         out = work / "clip.mp4"
         work.mkdir(parents=True, exist_ok=True)
         if len(parts) > 1 or intro is not None or outro is not None:
             ff.render_mix(
                 local, out, parts, work_dir=work, orientation=orientation, resolution=resolution,
                 mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio, logo=logo,
-                intro=intro, outro=outro,
+                intro=intro, outro=outro, cover=covers,
             )
         else:
             from .media import Effect
@@ -412,10 +417,13 @@ def handle_render(svc: Services, job: dict) -> None:
                 local, out, clip["start_sec"], clip["end_sec"], work_dir=work,
                 orientation=orientation, resolution=resolution,
                 mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio,
-                effects=effects, logo=logo,
+                effects=effects, logo=logo, cover=covers,
             )
         key = f"clips/{pid}/clip_{clip['idx']:02d}.mp4"
         svc.storage.put_file(key, out)
+        # The old thumbnail was taken from the previous render. The next request makes a new one.
+        svc.storage.delete(thumb_key(pid, clip["idx"]))
+        svc.storage.delete_prefix(f"thumbs/{pid}/candidates/clip_{clip['idx']:02d}")
         svc.db.run(
             "UPDATE clips SET status = 'done', output_key = ?, error = NULL, updated_at = ? WHERE id = ?",
             (key, now_iso(), clip_id),
