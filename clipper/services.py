@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from .branding import MOMENTS_MAX, MOMENTS_MIN_SECONDS, clean_logo, logo_key
+from .branding import MOMENTS_MAX, MOMENTS_MIN_SECONDS, clean_logo, logo_key, project_logo_key
 from .config import Settings
 from .db import Database, dumps, iso_in, loads, new_id, now_iso
 from .llm import PRESETS, LLMProvider
@@ -72,6 +72,14 @@ def server_load(svc: "Services") -> dict:
     }
 
 
+def platform_links_allowed(svc) -> bool:
+    """YouTube links: the administrator's switch wins; with no switch set, CLIPPER_ALLOW_PLATFORM_LINKS applies."""
+    row = svc.db.one("SELECT value FROM settings WHERE user_id = 'system' AND key = 'allow_platform_links'")
+    if row is None:
+        return svc.settings.allow_platform_links
+    return bool(loads(row["value"]))
+
+
 @dataclass
 class Services:
     settings: Settings
@@ -102,11 +110,24 @@ class Services:
         self.db.run(f"UPDATE projects SET {cols} WHERE id = ?", (*fields.values(), project_id))
 
     # -- providers ----------------------------------------------------------------
+    def admin_user_id(self) -> Optional[str]:
+        row = self.db.one("SELECT id FROM users WHERE role = 'admin' AND disabled = 0 ORDER BY created_at LIMIT 1")
+        return row["id"] if row else None
+
+    def provider_owner(self, user_id: str, kind: str) -> str:
+        """Whose providers of this kind are used. A user's own enabled providers win. A user with none
+        of that kind uses the administrator's, so new accounts work without adding a key."""
+        own = self.db.one("SELECT COUNT(*) AS n FROM providers WHERE user_id = ? AND kind = ? AND enabled = 1",
+                          (user_id, kind))["n"]
+        if own:
+            return user_id
+        return self.admin_user_id() or user_id
+
     def llm_providers(self, user_id: str) -> list[LLMProvider]:
-        """Enabled language-model providers for a user, in priority order."""
+        """Enabled language-model providers for a user, in priority order (the admin's when the user has none)."""
         rows = self.db.all(
             "SELECT * FROM providers WHERE user_id = ? AND kind = 'llm' AND enabled = 1 ORDER BY priority, created_at",
-            (user_id,),
+            (self.provider_owner(user_id, "llm"),),
         )
         built: list[LLMProvider] = []
         for row in rows:
@@ -137,7 +158,7 @@ class Services:
         if mode == "cloud":
             rows = self.db.all(
                 "SELECT * FROM providers WHERE user_id = ? AND kind = 'transcription' AND enabled = 1 "
-                "ORDER BY priority, created_at", (user_id,),
+                "ORDER BY priority, created_at", (self.provider_owner(user_id, "transcription"),),
             )
             for row in rows:
                 try:
@@ -211,8 +232,9 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
             f"{MOMENTS_MIN_SECONDS:.0f} seconds. Use a longer clip length or fewer moments"
         )
     logo = clean_logo(opts.get("logo"))
-    if logo["enabled"] and not svc.storage.exists(logo_key(project["user_id"])):
-        raise ValueError("Upload your logo in Setup before adding it to clips")
+    if logo["enabled"] and not (svc.storage.exists(project_logo_key(project["id"]))
+                                or svc.storage.exists(logo_key(project["user_id"]))):
+        raise ValueError("Upload a logo first: for this video, or your default logo in Setup")
     from .branding import bumper_key
 
     for kind in ("intro", "outro"):

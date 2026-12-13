@@ -95,3 +95,27 @@ def test_admin_cannot_view_another_admin_or_self_and_users_cannot_view(auth_env,
         assert c.post(f"/api/admin/users/{admin_user['id']}/impersonate",
                       headers=_bearer(user["access_token"])).status_code == 403
         assert c.get("/api/admin/audit", headers=_bearer(user["access_token"])).status_code == 403
+
+
+def test_admin_turns_youtube_links_on_and_off(auth_env, monkeypatch):
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, _ = _sign_in_as_admin(c)
+        assert c.get("/api/health").json()["platform_links"] is False
+        user = c.post("/api/auth/register", json={"email": "viewer@example.com", "password": PASSWORD}).json()
+
+        # Off: a YouTube link is refused with a clear message.
+        refused = c.post("/api/projects", headers=_bearer(admin_token),
+                         data={"url": "https://www.youtube.com/watch?v=abcdefghijk"})
+        assert refused.status_code == 400 and "turned off" in refused.json()["detail"]
+
+        assert c.put("/api/admin/platform-links", json={"open": True},
+                     headers=_bearer(user["access_token"])).status_code == 403
+        assert c.put("/api/admin/platform-links", json={"open": True},
+                     headers=_bearer(admin_token)).json()["open"] is True
+        assert c.get("/api/health").json()["platform_links"] is True
+        accepted = c.post("/api/projects", headers=_bearer(admin_token),
+                          data={"url": "https://www.youtube.com/watch?v=abcdefghijk"})
+        assert "turned off" not in accepted.text
+
+        c.put("/api/admin/platform-links", json={"open": False}, headers=_bearer(admin_token))
+        assert c.get("/api/health").json()["platform_links"] is False

@@ -143,6 +143,12 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - `CLIPPER_ADMIN_EMAIL` is the admin account. It becomes admin on sign-up and on sign-in, even if the account was created as a normal user. Other admins are changed from the Admin page.
 - View as: an admin can open a normal user's account (`POST /api/admin/users/{id}/impersonate`). The view uses a 30-minute token with no refresh cookie, so it ends by itself and returns the admin to their own account. Admins cannot be viewed, and the viewed account cannot change its password. Every view is written to `audit_log` and shown on the Admin page.
 - Backups: one automatic backup a week on the server (`BACKUP_EVERY_HOURS` default 168). The 8 most recent are kept (`BACKUP_KEEP` default 8); older ones are deleted after each new backup. Backups are stored in `/var/lib/clipper/backups`, on the same data disk as the app.
+- Phone layout (up to 720px wide): a bottom bar with Projects, New, Libraries, and More. More opens a sheet with the other pages and Sign out. The top menu is used only between 721 and 860px. Checked in headless Edge at 390px (`web/assets/app.css`, `buildMoreSheet` in `web/assets/app.js`).
+- Every account can use the admin's original library (platform) with no request. Only the owner or admin can change it.
+- Logos: a logo can be set for one video (`logos/projects/<id>/logo.png`) or one clip (`logos/projects/<id>/clip-<clip>.png`). At render time the clip's logo wins, then the video's, then the user's default from Setup. `POST/DELETE /api/projects/{id}/logo`, `GET /api/projects/{id}/logo/image`, `POST/DELETE /api/clips/{id}/logo`.
+- `POST /api/projects/{id}/rerender` makes every finished clip again with the logos now chosen, without planning the moments again.
+- yt-dlp is installed in the server venv with `yt-dlp-ejs` and `deno`. The services put `/opt/clipper/.venv/bin` on PATH (drop-in `path.conf`) so deno is found. YouTube still needs cookies on the Setup page when it blocks the server.
+- AI providers: a user's own enabled providers are used. A user with none of that kind (language model or cloud transcription) uses the administrator's, and Setup says so. `GET /api/providers` returns `inherited` with names only, never keys.
 - Admin passwords are never written into files or pasted into chat. Change any password that was pasted into chat.
 
 ## Current server (new AWS account)

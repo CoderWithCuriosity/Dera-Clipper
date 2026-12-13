@@ -101,7 +101,7 @@ def test_thumbnails_covers_frame_and_per_clip_edits(client, sample_video):
     refused = client.post(f"/api/clips/{clip['id']}/regenerate", json={
         "logo": {"enabled": True, "opacity": 80, "size": 15, "x": 97, "y": 3}})
     assert refused.status_code == 400
-    assert "Upload your logo" in refused.json()["detail"]
+    assert "Upload a logo first" in refused.json()["detail"]
 
     # Deleting the project removes its thumbnails too.
     assert client.delete(f"/api/projects/{pid}").status_code == 200

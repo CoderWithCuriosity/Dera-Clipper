@@ -15,7 +15,7 @@ from .db import dumps, loads, new_id, now_iso
 from .media import MediaError, cover_boxes, frame_size, thumb_key
 from .planner import HEURISTIC, clip_parts, draw_sizes, group_highlights, plan_moments
 from .security import SecurityError, check_upload_header, is_platform_link, validate_link
-from .services import Services
+from .services import Services, platform_links_allowed
 from .transcription import Transcript, TranscriptionError
 
 log = logging.getLogger("clipper.pipeline")
@@ -139,7 +139,7 @@ def handle_download(svc: Services, job: dict) -> None:
     if p["source_type"] == "link":
         max_bytes = svc.settings.upload_max_mb * 1024 * 1024
         if is_platform_link(p["source_location"]):
-            if not svc.settings.allow_platform_links:
+            if not platform_links_allowed(svc):
                 raise MediaError("YouTube links are turned off on this server")
             svc.set_project(pid, status="acquiring", status_message="Downloading from YouTube")
             local = download_platform_link(p["source_location"], work, svc.require_ffmpeg().binary, max_bytes,
@@ -393,7 +393,7 @@ def handle_render(svc: Services, job: dict) -> None:
         local = svc.storage.local_path(p["source_key"])
         info = ff.probe(local)
         has_audio = info["has_audio"]
-        logo = _resolve_logo(svc, p["user_id"], opts.get("logo"))
+        logo = _resolve_logo(svc, p["user_id"], opts.get("logo"), project_id=pid, clip_id=clip_id)
         # Watermark covers are read from the project when a clip is rendered, so the latest
         # areas apply to every clip made or regenerated after they were saved.
         covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
@@ -450,14 +450,24 @@ def _resolve_bumper(svc: Services, user_id: str, kind: str):
     return svc.storage.local_path(key)
 
 
-def _resolve_logo(svc: Services, user_id: str, saved: Optional[dict]):
-    """The logo for a clip, or None when it is off or the user's logo file is gone."""
-    from .branding import clean_logo, logo_key
+def _resolve_logo(svc: Services, user_id: str, saved: Optional[dict], project_id: Optional[str] = None,
+                  clip_id: Optional[str] = None):
+    """The logo for a clip, or None when it is off. The clip's own logo wins, then the video's
+    logo, then the user's default logo from Setup."""
+    from .branding import clean_logo, logo_key, project_logo_key
     from .media import Logo
 
     logo = clean_logo(saved)
-    key = logo_key(user_id)
-    if not logo["enabled"] or not svc.storage.exists(key):
+    if not logo["enabled"]:
+        return None
+    candidates = []
+    if project_id and clip_id:
+        candidates.append(project_logo_key(project_id, clip_id))
+    if project_id:
+        candidates.append(project_logo_key(project_id))
+    candidates.append(logo_key(user_id))
+    key = next((k for k in candidates if svc.storage.exists(k)), None)
+    if key is None:
         return None
     return Logo(path=svc.storage.local_path(key), opacity=logo["opacity"], size=logo["size"],
                 x=logo["x"], y=logo["y"])

@@ -210,7 +210,7 @@ def test_generation_rejects_bad_mix_and_missing_logo(client, sample_video):
     assert too_short.status_code == 400 and "shorter than" in too_short.json()["detail"]
 
     no_logo = client.post(f"/api/projects/{pid}/generate", json={**base, "logo": {"enabled": True}})
-    assert no_logo.status_code == 400 and "Upload your logo" in no_logo.json()["detail"]
+    assert no_logo.status_code == 400 and "Upload a logo first" in no_logo.json()["detail"]
 
 
 def test_random_sizes_stay_in_range_and_zero_is_refused():

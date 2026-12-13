@@ -8,6 +8,7 @@ After=network-online.target clipper.service
 Wants=network-online.target
 
 [Service]
+Environment=PATH=/opt/clipper/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 User=clipper
 WorkingDirectory=/opt/clipper
 EnvironmentFile=/etc/clipper/clipper.env

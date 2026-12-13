@@ -120,14 +120,12 @@ def test_admin_original_library_and_admin_grants_on_any_library(auth_client, ffm
     original = auth_client.get("/api/libraries/platform/effects", headers=_h(admin)).json()
     assert original["can_edit"] is True and original["effects"]
 
-    # Dana cannot use the original library until the admin grants it.
-    assert auth_client.get("/api/libraries/platform/effects", headers=_h(dana)).status_code == 403
-    assert auth_client.post("/api/libraries/request", headers=_h(dana), json={"library_id": "platform"}).status_code == 201
-    dana_id = auth_client.get("/api/libraries", headers=_h(admin)).json()["incoming"][0]["user_id"]
-    assert auth_client.put("/api/libraries/platform/access/" + dana_id, headers=_h(admin),
-                           json={"grant": True}).status_code == 200
+    # Dana can use the original library straight away: no request, no grant.
+    assert auth_client.get("/api/libraries/platform/effects", headers=_h(dana)).status_code == 200
+    assert auth_client.post("/api/libraries/request", headers=_h(dana), json={"library_id": "platform"}).status_code == 400
     themes = auth_client.get("/api/themes?library=platform", headers=_h(dana)).json()["themes"]
     assert "Funny" in themes
+    dana_id = auth_client.get("/api/auth/me", headers=_h(dana)).json()["user"]["id"]
 
     # The admin can also grant access to someone else's library.
     assert auth_client.put(f"/api/libraries/{dana_lib}/access/{dana_id}", headers=_h(admin),

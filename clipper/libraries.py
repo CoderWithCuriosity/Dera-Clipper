@@ -72,8 +72,8 @@ def _grant(svc, library_id: str, user_id: str) -> Optional[dict]:
 def can_use(svc, user: dict, lib: dict) -> bool:
     if lib["owner_id"] == user["id"]:
         return True
-    if lib["is_platform"] and user["role"] == "admin":
-        return True
+    if lib["is_platform"]:
+        return True  # the admin's original library is open to every account, no request needed
     grant = _grant(svc, lib["id"], user["id"])
     return bool(grant and grant["status"] == "granted")
 
@@ -157,8 +157,7 @@ def overview(svc, user: dict) -> dict:
         })
 
     add(own, "owner")
-    if user["role"] == "admin":
-        add(get(svc, PLATFORM), "owner")
+    add(get(svc, PLATFORM), "owner" if user["role"] == "admin" else "included")
     for row in svc.db.all("SELECT l.* FROM libraries l JOIN library_access a ON a.library_id = l.id "
                           "WHERE a.user_id = ? AND a.status = 'granted'", (user["id"],)):
         add(row, "granted")

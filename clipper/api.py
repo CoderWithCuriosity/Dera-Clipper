@@ -29,7 +29,7 @@ import httpx
 
 from .branding import (
     BUMPER_EXTENSIONS, BUMPER_KINDS, BUMPER_MAX_BYTES, BUMPER_MAX_SECONDS, LOGO_MAX_BYTES, MOMENTS_MAX,
-    bumper_key, check_logo_file, clean_logo, logo_key,
+    bumper_key, check_logo_file, clean_logo, logo_key, project_logo_key,
 )
 from .copy import load_copies
 from .llm import PRESETS
@@ -41,7 +41,7 @@ from .security import (
     SecurityError, check_extension, check_upload_header, decrypt_secret, encrypt_secret, is_platform_link,
     safe_filename, validate_link,
 )
-from .services import Services, build_llm_provider, queue_info, server_load, start_generation
+from .services import Services, build_llm_provider, platform_links_allowed, queue_info, server_load, start_generation
 from .storage import LocalStorage
 
 log = logging.getLogger("clipper.api")
@@ -185,6 +185,10 @@ class ThemeIn(BaseModel):
 
 
 class RegistrationBody(BaseModel):
+    open: bool
+
+
+class PlatformLinksBody(BaseModel):
     open: bool
 
 
@@ -425,6 +429,20 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         _audit(s, admin["id"], "registration_open" if body.open else "registration_close", None)
         return {"open": bool(body.open)}
 
+    @app.get("/api/admin/platform-links")
+    def admin_get_platform_links(_admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        return {"open": platform_links_allowed(s)}
+
+    @app.put("/api/admin/platform-links")
+    def admin_set_platform_links(body: PlatformLinksBody, admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        s.db.run(
+            "INSERT INTO settings (user_id, key, value) VALUES ('system', 'allow_platform_links', ?) "
+            "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+            (dumps(bool(body.open)),),
+        )
+        _audit(s, admin["id"], "youtube_links_on" if body.open else "youtube_links_off", None)
+        return {"open": bool(body.open)}
+
     @app.get("/api/admin/audit")
     def admin_audit(limit: int = 50, _admin: dict = admin_dep, s: Services = svc_dep) -> dict:
         rows = s.db.all(
@@ -489,8 +507,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
 
     # -- health and preflight ----------------------------------------------------
     @app.get("/api/health")
-    def health() -> dict:
-        return {"ok": True, "mode": settings.mode, "platform_links": settings.allow_platform_links}
+    def health(s: Services = svc_dep) -> dict:
+        return {"ok": True, "mode": settings.mode, "platform_links": platform_links_allowed(s)}
 
     @app.get("/api/preflight")
     def preflight(_admin: dict = admin_dep) -> dict:
@@ -774,7 +792,22 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
                 (r["id"], today_day),
             ) or {"requests": 0, "tokens": 0, "failures": 0}
             out.append(_provider_view(r, usage))
-        return {"providers": out}
+        # With no provider of a kind, the administrator's are used. Show their names only, never keys.
+        inherited = []
+        admin_id = s.admin_user_id()
+        if admin_id and admin_id != user["id"]:
+            for kind in ("llm", "transcription"):
+                own = s.db.one("SELECT COUNT(*) AS n FROM providers WHERE user_id = ? AND kind = ? AND enabled = 1",
+                               (user["id"], kind))["n"]
+                if own:
+                    continue
+                rows = s.db.all("SELECT * FROM providers WHERE user_id = ? AND kind = ? AND enabled = 1 "
+                                "ORDER BY priority, created_at", (admin_id, kind))
+                if rows:
+                    inherited.append({"kind": kind, "providers": [
+                        {"name": r["name"], "preset_label": (PRESETS.get(r["preset"]) or TRANSCRIPTION_PRESETS.get(r["preset"]) or {}).get("label", r["preset"])}
+                        for r in rows]})
+        return {"providers": out, "inherited": inherited}
 
     @app.post("/api/providers", status_code=201)
     def create_provider(body: ProviderIn, user: dict = user_dep, s: Services = svc_dep) -> dict:
@@ -921,7 +954,7 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             source_type, location = "upload", safe_filename(file.filename or "video")
             file_size = size
         else:
-            if is_platform_link(url) and not settings.allow_platform_links:
+            if is_platform_link(url) and not platform_links_allowed(s):
                 raise HTTPException(400, "YouTube links are turned off on this server. Upload the video file instead.")
             try:
                 validate_link(url or "")
@@ -1026,6 +1059,78 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         clip = _clip_owned(s, clip_id, user)
         return _serve_clip(s, clip, attachment=True)
 
+    # -- a different logo for one video, or one clip --------------------------------
+    @app.post("/api/projects/{project_id}/logo", status_code=201)
+    def upload_project_logo(project_id: str, file: UploadFile = File(...), user: dict = user_dep,
+                            s: Services = svc_dep) -> dict:
+        project = _owned(s, "projects", project_id, user)
+        name = _store_logo_image(s, file, project_logo_key(project_id))
+        extras = loads(project.get("extras_json"), None) or {}
+        extras["logo_file"] = {"name": name, "uploaded_at": now_iso()}
+        s.db.run("UPDATE projects SET extras_json = ?, updated_at = ? WHERE id = ?",
+                 (dumps(extras), now_iso(), project_id))
+        return {"logo_file": extras["logo_file"]}
+
+    @app.delete("/api/projects/{project_id}/logo")
+    def delete_project_logo(project_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        project = _owned(s, "projects", project_id, user)
+        s.storage.delete(project_logo_key(project_id))
+        extras = loads(project.get("extras_json"), None) or {}
+        extras.pop("logo_file", None)
+        s.db.run("UPDATE projects SET extras_json = ?, updated_at = ? WHERE id = ?",
+                 (dumps(extras), now_iso(), project_id))
+        return {"removed": True}
+
+    @app.get("/api/projects/{project_id}/logo/image")
+    def project_logo_image(project_id: str, user: dict = user_dep, s: Services = svc_dep):
+        _owned(s, "projects", project_id, user)
+        key = project_logo_key(project_id)
+        if not s.storage.exists(key):
+            raise HTTPException(404, "This video has no logo of its own")
+        return FileResponse(s.storage.local_path(key), media_type="image/png",
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/clips/{clip_id}/logo", status_code=201)
+    def upload_clip_logo(clip_id: str, file: UploadFile = File(...), user: dict = user_dep,
+                         s: Services = svc_dep) -> dict:
+        clip = _clip_owned(s, clip_id, user)
+        name = _store_logo_image(s, file, project_logo_key(clip["project_id"], clip_id))
+        opts = loads(clip["settings_json"], {}) or {}
+        opts["logo_file"] = {"name": name, "uploaded_at": now_iso()}
+        logo = clean_logo(opts.get("logo"))
+        logo["enabled"] = True  # adding a logo to a clip means you want it on
+        opts["logo"] = logo
+        s.db.run("UPDATE clips SET settings_json = ?, updated_at = ? WHERE id = ?",
+                 (dumps(opts), now_iso(), clip_id))
+        return {"logo_file": opts["logo_file"]}
+
+    @app.delete("/api/clips/{clip_id}/logo")
+    def delete_clip_logo(clip_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        clip = _clip_owned(s, clip_id, user)
+        s.storage.delete(project_logo_key(clip["project_id"], clip_id))
+        opts = loads(clip["settings_json"], {}) or {}
+        opts.pop("logo_file", None)
+        s.db.run("UPDATE clips SET settings_json = ?, updated_at = ? WHERE id = ?",
+                 (dumps(opts), now_iso(), clip_id))
+        return {"removed": True}
+
+    @app.post("/api/projects/{project_id}/rerender", status_code=202)
+    def rerender_project(project_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Make every finished clip again with the logos now chosen. The moments are not planned again."""
+        project = _owned(s, "projects", project_id, user)
+        if project["status"] in ACTIVE_STATES:
+            raise HTTPException(409, "The project is still working")
+        clips = s.db.all("SELECT id FROM clips WHERE project_id = ? AND status IN ('done', 'failed') ORDER BY idx",
+                         (project_id,))
+        if not clips:
+            raise HTTPException(400, "There are no clips to make again yet")
+        s.db.run("UPDATE clips SET status = 'pending', error = NULL, output_key = NULL, updated_at = ? "
+                 "WHERE project_id = ? AND status IN ('done', 'failed')", (now_iso(), project_id))
+        s.set_project(project_id, status="rendering", status_message=f"Making {len(clips)} clips again")
+        for clip in clips:
+            s.queue.enqueue(user["id"], project_id, "render", {"clip_id": clip["id"]})
+        return {"queued": len(clips)}
+
     @app.post("/api/clips/{clip_id}/regenerate", status_code=202)
     def regenerate(clip_id: str, body: ClipSettingsBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
         clip = _clip_owned(s, clip_id, user)
@@ -1045,8 +1150,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             opts["mirror"] = body.mirror
         if body.logo is not None:
             logo = clean_logo(body.logo.model_dump())
-            if logo["enabled"] and not s.storage.exists(logo_key(user["id"])):
-                raise HTTPException(400, "Upload your logo in Setup before adding it to clips")
+            if logo["enabled"] and not _logo_available(s, user["id"], clip["project_id"], clip_id):
+                raise HTTPException(400, "Upload a logo first: for this clip, this video, or your default logo in Setup")
             opts["logo"] = logo
         _check_clip_options(opts.get("captions_style", "classic"), opts.get("orientation", "landscape"),
                             opts.get("resolution", "1080p"))
@@ -1722,6 +1827,39 @@ def _clip_copy_view(data: dict) -> dict:
     current = data["versions"][data["active"]] if data["versions"] else {"title": "", "description": ""}
     return {"title": current.get("title", ""), "description": current.get("description", ""),
             "copy_source": current.get("source"), "copies": data["versions"], "active_copy": data["active"]}
+
+
+def _store_logo_image(s: Services, file: UploadFile, key: str) -> str:
+    """Check an uploaded image, convert it to PNG and store it under key. Returns the file name to show."""
+    if s.ffmpeg is None:
+        raise HTTPException(503, "FFmpeg is not available on this server")
+    raw = file.file.read(LOGO_MAX_BYTES + 1)
+    if len(raw) > LOGO_MAX_BYTES:
+        raise HTTPException(413, "The logo must be 5 MB or smaller")
+    try:
+        ext = check_logo_file(file.filename or "", raw[:16])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    work = s.settings.work_dir / f"logo-{new_id()}"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        src = work / f"upload{ext}"
+        src.write_bytes(raw)
+        png = work / "logo.png"
+        try:
+            s.ffmpeg.image_to_png(src, png)
+        except MediaError:
+            raise HTTPException(400, "That image could not be read. Use a PNG, JPG or WebP file.")
+        s.storage.put_file(key, png)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return safe_filename(file.filename or "logo")[:120]
+
+
+def _logo_available(s: Services, user_id: str, project_id: str, clip_id: Optional[str] = None) -> bool:
+    keys = [project_logo_key(project_id, clip_id), project_logo_key(project_id), logo_key(user_id)] if clip_id \
+        else [project_logo_key(project_id), logo_key(user_id)]
+    return any(s.storage.exists(k) for k in keys)
 
 
 def _logo_meta(svc: Services, user_id: str) -> Optional[dict]:

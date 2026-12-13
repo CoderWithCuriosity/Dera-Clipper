@@ -442,6 +442,60 @@ main.container:has(> .auth-shell) { max-width: none; padding: 0; }
   .metrics input { width: 100%; }
 }
 
+/* -- phone navigation: bottom tabs and the More sheet ----------------------------------- */
+[hidden] { display: none !important; }
+.tabbar, .more-sheet { display: none; }
+
+@media (max-width: 720px) {
+  .nav, .menu-btn { display: none !important; }
+  .topbar { padding: 10px 14px; }
+  .container { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  /* Long paths and file names wrap instead of pushing the page sideways. */
+  .small, .desc, .muted, .field-hint, .card p { overflow-wrap: anywhere; }
+  .row > div { min-width: 0; }
+  .toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
+
+  .tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px);
+    border-top: 1px solid var(--border);
+  }
+  .tabbar a, .tabbar button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    min-height: 56px; padding: 6px 4px; border: 0; border-radius: 14px; background: none;
+    color: var(--muted); font: inherit; font-size: 0.72rem; font-weight: 700; text-decoration: none; cursor: pointer;
+  }
+  .tabbar a:hover, .tabbar button:hover { text-decoration: none; color: var(--text); }
+  .tabbar .i { width: 22px; height: 22px; }
+  .tabbar a.active, .tabbar button.active { color: var(--primary); background: var(--primary-soft); }
+
+  .more-sheet { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; }
+  .more-sheet:not([hidden]) { display: flex; }
+  .more-scrim { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.45); }
+  .more-panel {
+    position: relative; width: 100%; max-height: 82vh; overflow-y: auto;
+    padding: 12px 12px calc(16px + env(safe-area-inset-bottom));
+    background: var(--surface); border-radius: 22px 22px 0 0; box-shadow: var(--shadow);
+    animation: rise-in .22s ease both;
+  }
+  .more-panel::before {
+    content: ""; display: block; width: 40px; height: 5px; margin: 2px auto 10px; border-radius: 3px; background: var(--border);
+  }
+  .more-head { display: flex; align-items: center; justify-content: space-between; padding: 0 6px 8px; font-size: 1.05rem; }
+  .more-list { display: grid; gap: 4px; }
+  .more-list a, .more-panel button.more-item {
+    display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px; border: 0; border-radius: 14px;
+    background: none; color: var(--text); font: inherit; font-weight: 600; font-size: 1rem; text-align: left; text-decoration: none; cursor: pointer;
+  }
+  .more-list a:hover, .more-panel button.more-item:hover { background: var(--bg-soft); text-decoration: none; }
+  .more-list a.active { background: var(--primary-soft); color: var(--primary); }
+  .more-list .i, .more-panel button.more-item .i { width: 22px; height: 22px; flex: 0 0 auto; }
+  .more-panel button.more-item { margin-top: 6px; color: var(--danger); }
+}
+
 /* -- entrance animation ------------------------------------------------------------ */
 .fade-in { animation: rise-in .38s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes rise-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

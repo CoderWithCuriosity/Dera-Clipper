@@ -114,6 +114,8 @@
 
   function setNav(name) {
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === name));
+    const moreBtn = document.getElementById("moreBtn");
+    if (moreBtn) moreBtn.classList.toggle("active", !!name && !TAB_NAMES.includes(name));
   }
 
   function setPage(html) {
@@ -173,6 +175,8 @@
     const locked = session.authRequired && !signedIn;
     const mainNav = document.getElementById("mainNav");
     if (mainNav) mainNav.hidden = locked;
+    const tabBar = document.getElementById("tabBar");
+    if (tabBar) tabBar.hidden = locked;
     const menuBtn = document.getElementById("menuToggle");
     if (menuBtn) menuBtn.hidden = locked;
     const who = document.getElementById("who");
@@ -285,6 +289,32 @@
       if (!nav.classList.contains("open")) return;
       if (!nav.contains(e.target) && !btn.contains(e.target)) closeMenu();
     });
+  }
+
+  // -- phone navigation: four bottom tabs, the last one opens More ---------------------------
+  const TAB_NAMES = ["projects", "new", "libraries"];
+
+  function buildMoreSheet() {
+    const list = document.getElementById("moreList");
+    const sheet = document.getElementById("moreSheet");
+    const moreBtn = document.getElementById("moreBtn");
+    if (!list || !sheet || !moreBtn) return;
+    // Every link that is not a tab goes into More. Copies stay in step with the top menu
+    // because renderNav() updates every [data-admin-only] and [data-signed-in] element.
+    document.querySelectorAll("#mainNav a[data-nav]").forEach((a) => {
+      if (TAB_NAMES.includes(a.dataset.nav)) return;
+      const copy = a.cloneNode(true);
+      copy.classList.add("more-item");
+      list.appendChild(copy);
+    });
+    const open = () => { sheet.hidden = false; moreBtn.setAttribute("aria-expanded", "true"); };
+    const close = () => { sheet.hidden = true; moreBtn.setAttribute("aria-expanded", "false"); };
+    moreBtn.addEventListener("click", open);
+    sheet.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", close));
+    list.addEventListener("click", (e) => { if (e.target.closest("a")) close(); });
+    document.getElementById("moreSignOut").addEventListener("click", () => { close(); signOut(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) close(); });
+    window.addEventListener("hashchange", close);
   }
 
   // -- sign in and account -------------------------------------------------------------------
@@ -617,6 +647,23 @@
           <div class="row"><button type="button" id="coverSave">${icon("check")} Save covers</button><button type="button" class="secondary" id="coverClear">Clear all</button><span class="small muted">Clips use the covers when they are made. Regenerate clips to apply them.</span></div>
         </div></details>` : "";
 
+      const videoLogo = (project.extras || {}).logo_file;
+      const canRerender = (project.clips || []).some((c) => c.status === "done" || c.status === "failed");
+      const videoLogoCard = `
+        <section class="card stack" id="videoLogo">
+          <div class="card-head"><div class="row"><div class="bubble">${icon("sparkle")}</div><div>
+            <h2>Logo for this video</h2>
+            <div class="desc">${videoLogo ? `This video uses its own logo: ${esc(videoLogo.name)}.` : "This video uses your default logo from Setup."}</div></div></div></div>
+          <div class="row" style="gap:12px;flex-wrap:wrap">
+            ${videoLogo ? `<img id="videoLogoImg" alt="The logo for this video" style="max-height:56px;max-width:180px;padding:6px;border-radius:8px;background:#1e293b">` : ""}
+            <input type="file" id="videoLogoFile" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
+            <button type="button" class="secondary" id="videoLogoPick">${icon("upload")} ${videoLogo ? "Replace this video's logo" : "Add a logo to this video"}</button>
+            ${videoLogo ? `<button type="button" class="secondary" id="videoLogoRemove">Use my default logo</button>` : ""}
+          </div>
+          <p class="field-hint">Changing a logo does not plan the clips again. Use the button below to make the finished clips again with the logo you chose.</p>
+          <div><button type="button" id="videoRerender" ${canRerender ? "" : "disabled"}>${icon("refresh")} Make all clips again with this logo</button></div>
+        </section>`;
+
       const clips = (project.clips || []).map((c) => `
         <article class="card clip">
           <div class="clip-media">
@@ -665,6 +712,12 @@
               </div>
               <label class="check"><input type="checkbox" id="r_mirror_${esc(c.id)}" ${(c.settings || {}).mirror ? "checked" : ""}> Mirror the video</label>
               ${logoBlock(`c_${c.id}`, (c.settings || {}).logo || logoCfg, logoRes.logo, `#r_orient_${c.id}`)}
+              <div class="row" style="gap:10px;flex-wrap:wrap">
+                <span class="small muted">${(c.settings || {}).logo_file ? `Logo for this clip: ${esc((c.settings || {}).logo_file.name)}` : "Logo for this clip: uses this video's logo or your default"}</span>
+                <input type="file" id="clipLogoFile_${esc(c.id)}" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
+                <button type="button" class="secondary sm" data-clip-logo-pick="${esc(c.id)}">${icon("upload")} Upload a logo for this clip</button>
+                ${(c.settings || {}).logo_file ? `<button type="button" class="secondary sm" data-clip-logo-remove="${esc(c.id)}">Remove</button>` : ""}
+              </div>
               ${c.status === "done" ? `<div class="thumb-tool">
                 <img class="thumb-img" id="thumb_${esc(c.id)}" src="${esc(c.thumb_url)}" alt="Thumbnail of clip ${c.idx}">
                 <div class="stack" style="margin-top:0">
@@ -692,6 +745,7 @@
         </div>
         <section class="card stack" id="statusBox" style="margin-bottom:18px">${statusHtml(project)}</section>
         ${settingsForm}
+        ${videoLogoCard}
         ${coverCard}
         ${clips ? `<div class="page-head" style="margin:28px 0 14px"><div><h2>Clips</h2><p>${done} of ${project.clips.length} ready</p></div></div><div class="clip-list">${clips}</div>` : ""}`);
 
@@ -706,6 +760,33 @@
         wireLogo("g", logoRes.logo);
         (project.clips || []).forEach((c) => { if (c.status === "done" || c.status === "failed") wireLogo(`c_${c.id}`, logoRes.logo); });
         wireCovers(id, project);
+        if (videoLogo) {
+          fetch(`/api/projects/${encodeURIComponent(id)}/logo/image?v=${encodeURIComponent(videoLogo.uploaded_at || "")}`,
+            { headers: { Authorization: "Bearer " + session.token }, cache: "no-store" })
+            .then((r) => (r.ok ? r.blob() : null))
+            .then((blob) => { const img = document.getElementById("videoLogoImg"); if (blob && img) img.src = URL.createObjectURL(blob); })
+            .catch(() => { /* the card still works without the preview */ });
+        }
+        document.getElementById("videoLogoPick").addEventListener("click", () => document.getElementById("videoLogoFile").click());
+        document.getElementById("videoLogoFile").addEventListener("change", async (ev) => {
+          const f = ev.target.files[0];
+          if (!f) return;
+          const form = new FormData();
+          form.append("file", f);
+          try { await api(`/projects/${encodeURIComponent(id)}/logo`, { method: "POST", body: form }); toast("Logo added to this video. Make the clips again to use it."); render(); }
+          catch (err) { toast(err.message); }
+        });
+        const removeVideoLogo = document.getElementById("videoLogoRemove");
+        if (removeVideoLogo) removeVideoLogo.addEventListener("click", async () => {
+          try { await api(`/projects/${encodeURIComponent(id)}/logo`, { method: "DELETE" }); toast("This video now uses your default logo"); render(); }
+          catch (err) { toast(err.message); }
+        });
+        document.getElementById("videoRerender").addEventListener("click", async (ev) => {
+          if (!confirm("Make every finished clip again with the logo you chose? The moments stay the same.")) return;
+          ev.currentTarget.disabled = true;
+          try { await api(`/projects/${encodeURIComponent(id)}/rerender`, { method: "POST" }); toast("Clips are being made again"); render(); }
+          catch (err) { toast(err.message); ev.currentTarget.disabled = false; }
+        });
         document.getElementById("genForm").addEventListener("submit", async (ev) => {
           ev.preventDefault();
           try {
@@ -765,6 +846,22 @@
         btn.disabled = true;
         try { await api(`/clips/${encodeURIComponent(cid)}/regenerate`, { method: "POST", json: body }); toast("Clip queued"); render(); }
         catch (err) { toast(err.message); btn.disabled = false; }
+      }));
+      app.querySelectorAll("[data-clip-logo-pick]").forEach((btn) => btn.addEventListener("click", () => {
+        document.getElementById(`clipLogoFile_${btn.dataset.clipLogoPick}`).click();
+      }));
+      app.querySelectorAll("input[id^='clipLogoFile_']").forEach((inp) => inp.addEventListener("change", async () => {
+        const f = inp.files[0];
+        if (!f) return;
+        const cid = inp.id.replace("clipLogoFile_", "");
+        const form = new FormData();
+        form.append("file", f);
+        try { await api(`/clips/${encodeURIComponent(cid)}/logo`, { method: "POST", body: form }); toast("Logo added to this clip. Press Apply to this clip to make it again."); render(); }
+        catch (err) { toast(err.message); }
+      }));
+      app.querySelectorAll("[data-clip-logo-remove]").forEach((btn) => btn.addEventListener("click", async () => {
+        try { await api(`/clips/${encodeURIComponent(btn.dataset.clipLogoRemove)}/logo`, { method: "DELETE" }); toast("Clip logo removed"); render(); }
+        catch (err) { toast(err.message); }
       }));
       // Thumbnail options: a fresh set of six frames each time, and a click on one makes it the thumbnail.
       const thumbPage = {};
@@ -1650,6 +1747,7 @@
       <section class="card stack" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("sparkle")}</div><div><h2>AI providers</h2><div class="desc">Tried in priority order (lowest first). If one fails or hits its limit, the next one is used. Each key is tested before it is saved.</div></div></div></div>
         <div class="notice">${icon("shieldCheck")}<span>Transcript text is sent to the language model and transcription providers you configure. Video and audio files are not sent to language models.</span></div>
+        ${(providers.inherited || []).map((g) => `<div class="notice">${icon("sparkle")}<span>You have no ${g.kind === "llm" ? "language model" : "transcription"} provider of your own, so the server uses the administrator's: ${g.providers.map((p) => `<strong>${esc(p.name)}</strong> (${esc(p.preset_label)})`).join(", ")}. Add your own key below to use it instead.</span></div>`).join("")}
         <div class="table-wrap"><table><thead><tr><th>Priority</th><th>Provider</th><th>State</th><th>Test</th><th>Usage</th><th></th></tr></thead>
           <tbody>${providerRows || "<tr><td colspan='6' class='muted'>No providers yet. Add one below.</td></tr>"}</tbody></table></div>
         <form id="providerForm" class="stack" style="border-top:1px solid var(--border);padding-top:18px">
@@ -1823,9 +1921,11 @@
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("admin");
     stopPolling();
-    const [users, stats, backups, registration, audit] = await Promise.all([
+    const [users, stats, backups, registration, audit, yt] = await Promise.all([
       api("/admin/users"), api("/admin/stats"), api("/admin/backups"), api("/admin/registration"), api("/admin/audit?limit=30"),
+      api("/admin/platform-links"),
     ]);
+    const ytOn = yt.open;
     const jobs = Object.entries(stats.jobs_by_status).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ") || "none";
     if (token !== routeId) return;
     const cards = [
@@ -1858,6 +1958,10 @@
           <button id="regBtn" class="secondary">${registration.open ? "Turn off registration" : "Turn on registration"}</button></div>
       </section>
       <section class="card stack" style="margin-top:18px">
+        <div class="card-head"><div class="row"><div class="bubble">${icon("film")}</div><div><h2>YouTube links</h2><div class="desc">${ytOn ? "On. People can paste YouTube links. Cookies are set on the Setup page." : "Off. People must upload the video file. Turn this on only for videos you own or have permission to process."}</div></div></div>
+          <button id="ytBtn" class="secondary">${ytOn ? "Turn off YouTube links" : "Turn on YouTube links"}</button></div>
+      </section>
+      <section class="card stack" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("key")}</div><div><h2>Recent admin actions</h2><div class="desc">Who viewed which account, role changes, and sign-up switches.</div></div></div></div>
         <ul style="list-style:none;margin:0;padding:0">${audit.events.map((e) => `<li class="small" style="padding:8px 0;border-bottom:1px solid var(--border)"><span class="muted">${esc(e.created_at)}</span> · ${esc(e.actor_email || "")} · <strong>${esc(e.action.replace(/_/g, " "))}</strong>${e.target_email ? " · " + esc(e.target_email) : ""}${e.detail ? " · " + esc(e.detail) : ""}</li>`).join("") || "<li class='muted'>Nothing yet.</li>"}</ul>
       </section>
@@ -1879,6 +1983,13 @@
       try { await startViewAs(btn.dataset.view); }
       catch (err) { toast(err.message); }
     }));
+    document.getElementById("ytBtn").addEventListener("click", async () => {
+      try {
+        await api("/admin/platform-links", { method: "PUT", json: { open: !ytOn } });
+        toast(ytOn ? "YouTube links are off" : "YouTube links are on");
+        viewAdmin();
+      } catch (err) { toast(err.message); }
+    });
     document.getElementById("regBtn").addEventListener("click", async () => {
       try {
         await api("/admin/registration", { method: "PUT", json: { open: !registration.open } });
@@ -1936,6 +2047,7 @@
     } catch (_) {
       session.user = null;
     }
+    buildMoreSheet();
     if (!session.authRequired) renderNav();
     window.addEventListener("hashchange", () => { closeMenu(); route(); });
     document.getElementById("signOut").addEventListener("click", signOut);

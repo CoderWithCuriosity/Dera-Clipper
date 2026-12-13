@@ -25,6 +25,13 @@ def logo_key(user_id: str) -> str:
     return f"logos/{user_id}/logo.png"
 
 
+def project_logo_key(project_id: str, clip_id: Optional[str] = None) -> str:
+    """A logo just for one video (no clip id) or just for one clip of that video."""
+    if clip_id:
+        return f"logos/projects/{project_id}/clip-{clip_id}.png"
+    return f"logos/projects/{project_id}/logo.png"
+
+
 def clean_logo(raw: Optional[dict]) -> dict:
     """Clean logo options from a request or a saved default. Out-of-range numbers are
     brought back into range, so a stored value can never break rendering."""
