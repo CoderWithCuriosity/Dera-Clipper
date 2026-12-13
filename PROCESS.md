@@ -465,6 +465,164 @@ free -h && df -h /
 
 ---
 
+---
+
+## 16. Several servers sharing one database
+
+This section is for running more than one server. One server can only transcribe and render one video at a time. Adding worker servers makes it faster, and the Google login stays on the main server.
+
+### 16.1 How the servers split the work
+
+| Server | Runs | Holds the Google login |
+|---|---|---|
+| Main (`clipper` service + `clipper-worker`) | Website, YouTube downloads, PostgreSQL | Yes |
+| Worker 1 and worker 2 (`clipper-worker` only) | Transcribe, plan, render | No |
+
+- Every server reads and writes the same PostgreSQL database on the main server, over the private network (the VPC address range, `172.31.0.0/16` in a default VPC).
+- Videos are stored in the S3 bucket. A YouTube download happens only on the main server; it saves the video to S3, and the other servers read it from there.
+- Each server only takes the job types in `CLIPPER_WORKER_JOB_TYPES`. Downloads are never sent to the worker servers.
+
+### 16.2 Main server: install PostgreSQL
+
+Run on the main server:
+
+```
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-client
+```
+
+Create the app login and the database. Generate the password on the server and keep it in a root-only file. Do not paste it into chat or a repository:
+
+```
+PW=$(openssl rand -base64 30 | tr -dc A-Za-z0-9 | cut -c1-32)
+printf '%s\n' "$PW" | sudo tee /root/clipper_app.pw >/dev/null && sudo chmod 600 /root/clipper_app.pw
+sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE clipper_app LOGIN"
+printf "ALTER ROLE clipper_app PASSWORD '%s';\n" "$PW" | sudo -u postgres psql -q -f -
+sudo -u postgres psql -c "CREATE DATABASE clipper OWNER clipper_app"
+unset PW
+```
+
+Let the server listen on its private address, and allow the app login from the VPC only. Replace `MAIN-PRIVATE-IP` with the server's private address and `VPC-CIDR` with the VPC range (for example `172.31.0.0/16`):
+
+```
+CONF=/etc/postgresql/18/main/postgresql.conf
+HBA=/etc/postgresql/18/main/pg_hba.conf
+sudo sed -i -E "s|^#?listen_addresses *=.*|listen_addresses = 'localhost,MAIN-PRIVATE-IP'|" $CONF
+echo "host clipper clipper_app VPC-CIDR scram-sha-256" | sudo tee -a $HBA >/dev/null
+sudo systemctl restart postgresql
+ss -ltn | grep 5432
+```
+
+The output should show `MAIN-PRIVATE-IP:5432` and `127.0.0.1:5432`. Nothing else should listen on 5432.
+
+**Security group:** on the main server, add an **inbound** rule: type PostgreSQL, TCP 5432, source `VPC-CIDR`. The rule must be under *Inbound rules*. A rule under *Outbound rules* does nothing for incoming connections.
+
+Check the port from a worker server (it should print `open`):
+
+```
+timeout 5 bash -c 'echo > /dev/tcp/MAIN-PRIVATE-IP/5432' && echo open || echo blocked
+```
+
+### 16.3 Each worker server
+
+1. **Launch** an instance as in section 1.4: same key pair, same VPC, and the same security group rules for SSH (your IP only). Attach `clipper-server-role` (Actions → Security → Modify IAM role). Without the role the server has no S3 access.
+2. **Packages:**
+   ```
+   sudo apt-get update
+   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-venv python3-pip ffmpeg unzip
+   ```
+   Skip `apt-get update` and the install fails with "Package ... has no installation candidate".
+3. **User and folders:**
+   ```
+   sudo useradd --system --home /opt/clipper --shell /usr/sbin/nologin clipper
+   sudo mkdir -p /opt/clipper /etc/clipper /var/lib/clipper/.cache/huggingface
+   sudo chown -R clipper:clipper /var/lib/clipper
+   ```
+4. **Code:** from your laptop, pack the code and copy it over (the same files as section 10):
+   ```
+   tar --force-local --exclude=__pycache__ -czf worker-code.tgz clipper web scripts requirements.txt
+   scp -i C:\Users\YOU\.ssh\clipper.pem worker-code.tgz ubuntu@WORKER-PUBLIC-IP:/home/ubuntu/
+   ```
+   On the worker: `sudo tar -xzf /home/ubuntu/worker-code.tgz -C /opt/clipper && sudo chown -R root:root /opt/clipper`.
+5. **Effects:** copy the effects folder from the main server, so the same effects are used everywhere. Run this from your laptop, passing the main server's public address and the worker's public address:
+   ```
+   ssh -i C:\Users\YOU\.ssh\clipper.pem ubuntu@MAIN-PUBLIC-IP "sudo tar -C /opt/clipper -cf - effects" | ssh -i C:\Users\YOU\.ssh\clipper.pem ubuntu@WORKER-PUBLIC-IP "sudo tar -C /opt/clipper -xf - && sudo chown -R root:root /opt/clipper/effects"
+   ```
+6. **Python packages:**
+   ```
+   sudo python3 -m venv /opt/clipper/.venv
+   sudo /opt/clipper/.venv/bin/pip install -r /opt/clipper/requirements.txt faster-whisper "av>=11,<17" boto3 "psycopg[binary]"
+   ```
+7. **Settings:** copy the main server's settings file through a pipe, so the master key is never shown, then change the worker-specific lines:
+   ```
+   ssh -i C:\Users\YOU\.ssh\clipper.pem ubuntu@MAIN-PUBLIC-IP "sudo cat /etc/clipper/clipper.env" | ssh -i C:\Users\YOU\.ssh\clipper.pem ubuntu@WORKER-PUBLIC-IP "sudo install -m 640 -o root -g clipper /dev/stdin /etc/clipper/clipper.env"
+   ```
+   Then on the worker, remove the old database, port, host and worker lines and add these (the password goes in the URL; use the same password as section 16.2, URL-encoded):
+   ```
+   CLIPPER_DATABASE_URL=postgresql://clipper_app:URL-ENCODED-PASSWORD@MAIN-PRIVATE-IP:5432/clipper
+   CLIPPER_WORKER_JOB_TYPES=transcribe,render,plan
+   CLIPPER_RUN_WORKER=false
+   CLIPPER_BACKUP_EVERY_HOURS=0
+   HF_HOME=/var/lib/clipper/.cache/huggingface
+   ```
+   - `CLIPPER_BACKUP_EVERY_HOURS=0`: backups run on the main server only. Without this the worker's backup step fails with "pg_dump was not found".
+   - `HF_HOME`: the Whisper model cache must be somewhere the clipper user can write. Without it transcription fails with "Permission denied (os error 13)".
+   - The password is in the settings file only, so the file stays `root:clipper`, mode `640`.
+8. **Worker service:**
+   ```
+   sudo cp /opt/clipper/deploy/clipper-worker.service /etc/systemd/system/   # or copy the file from the repo
+   sudo mkdir -p /etc/systemd/system/clipper-worker.service.d
+   printf '[Service]\nEnvironment=PATH=/opt/clipper/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n' | sudo tee /etc/systemd/system/clipper-worker.service.d/path.conf >/dev/null
+   sudo systemctl daemon-reload && sudo systemctl enable --now clipper-worker
+   sudo journalctl -u clipper-worker -n 20 --no-pager
+   ```
+   The log should say `Worker running with concurrency ...` and show no errors.
+
+### 16.4 Test each worker before relying on it
+
+1. **Routing:** on the worker, the claim must skip downloads. The worker's own settings decide this; the check is covered by `tests/test_job_routing.py` in the repo.
+2. **Full pipeline:** stop the other workers so this server does the work, then run the check:
+   ```
+   sudo systemctl stop clipper-worker     # on the other worker servers, if you want to prove this one alone
+   sudo -u clipper bash -c "cd /opt/clipper && /opt/clipper/.venv/bin/python -I /opt/clipper/scripts/e2e_pipeline_check.py"
+   ```
+   It must end with `cleaned up; result: done`. It uploads a 20-second test video, transcribes it, plans two clips, renders them, checks that the files are in S3, and deletes everything it made. Start the other workers again afterwards.
+
+   The check uses a synthetic transcript for the planning step, because the test video has no speech. The transcription step is checked separately, by a job on a real video.
+
+### 16.5 Copying the database (migration)
+
+`scripts/sqlite_to_postgres.py` copies every table from the SQLite file into PostgreSQL and compares row counts. It empties the target first, so point it at a new or scratch database:
+
+```
+sudo cp /var/lib/clipper/clipper.db /tmp/clipper-copy.db && sudo chown clipper:clipper /tmp/clipper-copy.db
+sudo -u clipper /opt/clipper/.venv/bin/python -I /opt/clipper/scripts/sqlite_to_postgres.py /tmp/clipper-copy.db "postgresql://clipper_app:URL-ENCODED-PASSWORD@127.0.0.1:5432/clipper_test"
+sudo rm -f /tmp/clipper-copy.db
+```
+
+It prints one line per table with the SQLite and PostgreSQL counts, and ends with `done`. Any `MISMATCH` line means the copy must not be used.
+
+### 16.6 Switching the live site to PostgreSQL (not done yet)
+
+This changes the running site, so do it in a quiet period. The SQLite file stays untouched, so you can roll back.
+
+1. Stop the site: `sudo systemctl stop clipper clipper-worker`.
+2. Copy the SQLite file to a backup: `sudo cp /var/lib/clipper/clipper.db /var/lib/clipper/clipper.db.before-postgres`.
+3. Copy the data into the empty `clipper` database with `scripts/sqlite_to_postgres.py` (section 16.5). Check every line says `ok`.
+4. On the main server, add `CLIPPER_DATABASE_URL=postgresql://clipper_app:URL-ENCODED-PASSWORD@127.0.0.1:5432/clipper` to `/etc/clipper/clipper.env`, and `CLIPPER_WORKER_JOB_TYPES` stays empty there (the main server takes every type).
+5. Start the services: `sudo systemctl start clipper clipper-worker`, then check `curl -s http://127.0.0.1/api/health` returns `200`, sign in, and open a project.
+6. **Rollback:** remove the `CLIPPER_DATABASE_URL` line, restart both services, and the site is back on the SQLite file.
+
+Worker servers can be switched after the main server, using the URL in section 16.3.
+
+### 16.7 Known limits
+
+- A worker looks at the first 100 queued jobs. If many downloads are queued first, a worker can miss work behind them. Fix this before running many workers at once.
+- Each server has its own heavy-job limit (`CLIPPER_HEAVY_JOBS`). Two workers run twice as many heavy jobs as one.
+- The Google login still expires (section 9.4). Only the main server can refresh it.
+- The worker servers' SSH access should be limited to your own IP, like the main server.
+
+---
+
 ## Appendix A: what each setting does
 
 | Setting | Default | Meaning |
