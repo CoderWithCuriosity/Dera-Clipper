@@ -305,7 +305,7 @@ sudo -u clipper /usr/bin/node --version
 
 ### 9.2 The Google sign-in profile (one time, and again when the login expires)
 
-The app keeps the browser profile in `/var/lib/clipper/youtube-profile`. You create it once by signing in to Google on the server. The server has no screen, so use a virtual screen and a remote viewer:
+The app keeps the browser profile in `/var/lib/clipper/youtube-profile`. You sign in to Google on the server once, and that session is then reused. It is not guaranteed to last: Google can end it at any time (for example after a password change, "sign out of all sessions", or unusual-activity checks), and each refresh works on a copy of the profile, so Google's rotated cookies do not always reach the saved profile. The server has no screen, so use a virtual screen and a remote viewer:
 
 1. **Install the screen tools:**
    ```
@@ -368,7 +368,7 @@ It should print `wrote N cookies` with N in the twenties. Then paste a YouTube l
 
 ### 9.4 When the login expires
 
-Google logins last weeks, not forever. If YouTube links start failing with "not a bot" and the refresh does not help, repeat section 9.2. The profile folder is replaced by the new sign-in, so keep a backup of the old folder if you need it.
+The sign-in can end at any time, and the app cannot tell in advance when it will. If YouTube links start failing with "not a bot" and the refresh does not help, repeat section 9.2. The profile folder is replaced by the new sign-in, so keep a backup of the old folder if you need it.
 
 Alternative without a screen: export a cookies file from your laptop's Chrome with the "Get cookies.txt LOCALLY" extension while signed in to YouTube, and upload it on the **Setup** page. The file is saved to `/var/lib/clipper/youtube-cookies.txt`. Treat that file as a password.
 
