@@ -133,11 +133,20 @@ def _snap(value: float, points: list[float], tolerance: float = 2.0) -> float:
 
 
 def normalise_moment(m: dict, clip_length: float, duration: float,
-                     starts: list[float], ends: list[float], flexible: bool = False) -> Optional[dict]:
+                     starts: list[float], ends: list[float], flexible: bool = False,
+                     exact: bool = False) -> Optional[dict]:
     """Snap to sentence boundaries and force the length into the allowed range. With flexible, the
     moment keeps the length the model chose (at least 5 seconds, at most clip_length)."""
     s = _snap(max(0.0, m["start"]), starts)
     e = _snap(min(duration, m["end"]), ends)
+    if exact:
+        # Quick mode: the clip is exactly clip_length. Only the start is chosen; keep it inside the video.
+        if s + clip_length > duration:
+            s = max(0.0, duration - clip_length)
+        e = min(duration, s + clip_length)
+        out = dict(m)
+        out["start"], out["end"] = round(s, 3), round(e, 3)
+        return out
     if flexible:
         if e - s > clip_length:
             e = s + clip_length
@@ -340,7 +349,7 @@ def plan_moments(
     normalised = []
     for m in candidates:
         # Every clip is exactly clip_length long (the AI chooses where it starts, not how long it is).
-        fixed = normalise_moment(m, clip_length, duration, starts, ends, flexible=False)
+        fixed = normalise_moment(m, clip_length, duration, starts, ends, exact=highlights)
         if fixed:
             normalised.append(fixed)
     normalised.sort(key=lambda m: m["score"], reverse=True)
