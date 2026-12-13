@@ -515,11 +515,6 @@
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("new");
     stopPolling();
-    const health = await api("/health");
-    if (token !== routeId) return;
-    const youtubeNote = health.platform_links
-      ? `<div class="notice warn">${icon("alert")}<span>YouTube links are on for this server. Use them only for videos you own or have permission to process. YouTube's terms do not allow downloads, so this may stop working if YouTube blocks the server.</span></div>`
-      : "";
     setPage(`
       <div class="page-head"><div><span class="eyebrow">New</span><h1>New project</h1>
         <p>What do you want to make clips from?</p></div></div>
@@ -556,7 +551,6 @@
           <input id="url" type="url" placeholder="https://example.com/video.mp4">
           <p class="field-hint">Direct video file links work. Web pages that are not video files are rejected.</p>
         </div>
-        ${youtubeNote}
         <div class="row"><button type="submit" id="createBtn">${icon("plus")} Create project</button><span class="muted small" id="newStatus"></span></div>
       </form>`;
 
@@ -578,7 +572,6 @@
           <div class="file" data-file-name></div>
           <input id="combineFiles" type="file" multiple accept=".mp4,.mov,.webm,.mkv,video/*">
         </div>
-        ${youtubeNote}
         <div class="row"><button type="submit" id="combineBtn">${icon("plus")} Create combined project</button><span class="muted small" id="combineStatus"></span></div>
       </form>`;
 
@@ -769,7 +762,7 @@
         <div class="stack">
           <div class="row" style="gap:10px"><label for="coverAt" style="margin:0">Frame</label><input type="range" id="coverAt" min="0" max="100" value="30" style="flex:1;max-width:360px"></div>
           <div class="cover-wrap" id="coverWrap"><img id="coverImg" alt="A frame from the video" draggable="false"><div id="coverBoxes"></div></div>
-          <p class="field-hint">Drag on the frame to draw a box. Click the × on a box to remove it. This works best for a small logo in one place. A moving or busy watermark leaves a soft smudge. Only use it on videos you own or have permission to edit.</p>
+          <p class="field-hint">Drag on the frame to draw a box. Click the × on a box to remove it. This works best for a small logo in one place. A moving or busy watermark leaves a soft smudge.</p>
           <div class="row"><button type="button" id="coverSave">${icon("check")} Save covers</button><button type="button" class="secondary" id="coverClear">Clear all</button><span class="small muted">Clips use the covers when they are made. Regenerate clips to apply them.</span></div>
         </div></details>` : "";
 
@@ -2085,7 +2078,7 @@
           <button id="regBtn" class="secondary">${registration.open ? "Turn off registration" : "Turn on registration"}</button></div>
       </section>
       <section class="card stack" style="margin-top:18px">
-        <div class="card-head"><div class="row"><div class="bubble">${icon("film")}</div><div><h2>YouTube links</h2><div class="desc">${ytOn ? "On. People can paste YouTube links. Cookies are set on the Setup page." : "Off. People must upload the video file. Turn this on only for videos you own or have permission to process."}</div></div></div>
+        <div class="card-head"><div class="row"><div class="bubble">${icon("film")}</div><div><h2>YouTube links</h2><div class="desc">${ytOn ? "On. People can paste YouTube links. Cookies are set on the Setup page." : "Off. People must upload the video file."}</div></div></div>
           <button id="ytBtn" class="secondary">${ytOn ? "Turn off YouTube links" : "Turn on YouTube links"}</button></div>
       </section>
       <section class="card stack" style="margin-top:18px">
