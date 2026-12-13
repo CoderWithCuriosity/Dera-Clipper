@@ -504,6 +504,13 @@
   }
 
   // The New page: first choose one video or several, then fill in only that form.
+  // The public health data, loaded once per page. The admin page clears it after a change.
+  let healthCache = null;
+  async function loadHealth() {
+    if (!healthCache) healthCache = await api("/health");
+    return healthCache;
+  }
+
   async function viewNew() {
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("new");
@@ -755,7 +762,7 @@
           </div>
         </form></details>` : "";
 
-      const coverCard = project.has_transcript ? `
+      const coverCard = project.has_transcript && (await loadHealth()).watermark_covers ? `
         <details class="card fold" open>
         <summary class="card-head fold-head"><div class="row"><div class="bubble">${icon("sliders")}</div>
             <div><h2>Watermark cover</h2><div class="desc">Hide a watermark that is already on this video. Draw a box over each one.</div></div></div></summary>
@@ -2040,11 +2047,12 @@
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("admin");
     stopPolling();
-    const [users, stats, backups, registration, audit, yt] = await Promise.all([
+    const [users, stats, backups, registration, audit, yt, wm] = await Promise.all([
       api("/admin/users"), api("/admin/stats"), api("/admin/backups"), api("/admin/registration"), api("/admin/audit?limit=30"),
-      api("/admin/platform-links"),
+      api("/admin/platform-links"), api("/admin/watermark-covers"),
     ]);
     const ytOn = yt.open;
+    const wmOn = wm.open;
     const jobs = Object.entries(stats.jobs_by_status).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ") || "none";
     if (token !== routeId) return;
     const cards = [
@@ -2081,6 +2089,10 @@
           <button id="ytBtn" class="secondary">${ytOn ? "Turn off YouTube links" : "Turn on YouTube links"}</button></div>
       </section>
       <section class="card stack" style="margin-top:18px">
+        <div class="card-head"><div class="row"><div class="bubble">${icon("sliders")}</div><div><h2>Watermark covers</h2><div class="desc">${wmOn ? "On. Users can draw boxes over a watermark on a video they uploaded." : "Off. The watermark tool is hidden from users. Turn it on only when it is needed."}</div></div></div>
+          <button id="wmBtn" class="secondary">${wmOn ? "Turn off watermark covers" : "Turn on watermark covers"}</button></div>
+      </section>
+      <section class="card stack" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("key")}</div><div><h2>Recent admin actions</h2><div class="desc">Who viewed which account, role changes, and sign-up switches.</div></div></div></div>
         <ul style="list-style:none;margin:0;padding:0">${audit.events.map((e) => `<li class="small" style="padding:8px 0;border-bottom:1px solid var(--border)"><span class="muted">${esc(e.created_at)}</span> · ${esc(e.actor_email || "")} · <strong>${esc(e.action.replace(/_/g, " "))}</strong>${e.target_email ? " · " + esc(e.target_email) : ""}${e.detail ? " · " + esc(e.detail) : ""}</li>`).join("") || "<li class='muted'>Nothing yet.</li>"}</ul>
       </section>
@@ -2106,6 +2118,14 @@
       try {
         await api("/admin/platform-links", { method: "PUT", json: { open: !ytOn } });
         toast(ytOn ? "YouTube links are off" : "YouTube links are on");
+        viewAdmin();
+      } catch (err) { toast(err.message); }
+    });
+    document.getElementById("wmBtn").addEventListener("click", async () => {
+      try {
+        await api("/admin/watermark-covers", { method: "PUT", json: { open: !wmOn } });
+        healthCache = null;
+        toast(wmOn ? "Watermark covers are off" : "Watermark covers are on");
         viewAdmin();
       } catch (err) { toast(err.message); }
     });

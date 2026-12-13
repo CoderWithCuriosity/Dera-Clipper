@@ -119,3 +119,28 @@ def test_admin_turns_youtube_links_on_and_off(auth_env, monkeypatch):
 
         c.put("/api/admin/platform-links", json={"open": False}, headers=_bearer(admin_token))
         assert c.get("/api/health").json()["platform_links"] is False
+
+
+def test_watermark_covers_are_off_until_the_admin_turns_them_on(auth_env, monkeypatch, sample_video):
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, _ = _sign_in_as_admin(c)
+        user = c.post("/api/auth/register", json={"email": "cover@example.com", "password": PASSWORD}).json()
+        assert c.get("/api/health").json()["watermark_covers"] is False
+        assert c.get("/api/admin/watermark-covers", headers=_bearer(admin_token)).json()["open"] is False
+        assert c.put("/api/admin/watermark-covers", json={"open": True},
+                     headers=_bearer(user["access_token"])).status_code == 403
+
+        with open(sample_video, "rb") as fh:
+            pid = c.post("/api/projects", headers=_bearer(user["access_token"]),
+                         files={"file": ("s.mp4", fh, "video/mp4")}).json()["id"]
+        body = {"areas": [{"x": 80, "y": 5, "w": 10, "h": 10}]}
+        # Off: covers cannot be saved.
+        assert c.put(f"/api/projects/{pid}/covers", json=body,
+                     headers=_bearer(user["access_token"])).status_code == 403
+
+        assert c.put("/api/admin/watermark-covers", json={"open": True},
+                     headers=_bearer(admin_token)).json()["open"] is True
+        assert c.get("/api/health").json()["watermark_covers"] is True
+        assert c.put(f"/api/projects/{pid}/covers", json=body,
+                     headers=_bearer(user["access_token"])).status_code != 403
+        c.put("/api/admin/watermark-covers", json={"open": False}, headers=_bearer(admin_token))

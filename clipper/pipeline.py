@@ -18,7 +18,7 @@ from .planner import (
     group_highlights, plan_moments, source_of, trim_moment,
 )
 from .security import SecurityError, check_upload_header, is_platform_link, validate_link
-from .services import Services, platform_links_allowed
+from .services import Services, platform_links_allowed, watermark_covers_allowed
 from .transcription import Transcript, TranscriptionError
 
 log = logging.getLogger("clipper.pipeline")
@@ -596,7 +596,7 @@ def handle_render(svc: Services, job: dict) -> None:
         elif len(parts) > 1 or intro is not None or outro is not None:
             # Watermark covers are read from the project when a clip is rendered, so the latest
             # areas apply to every clip made or regenerated after they were saved.
-            covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
+            covers = cover_boxes(_saved_covers(svc, p),
                                  info["width"], info["height"])
             ff.render_mix(
                 local, out, parts, work_dir=work, orientation=orientation, resolution=resolution,
@@ -606,7 +606,7 @@ def handle_render(svc: Services, job: dict) -> None:
         else:
             from .media import Effect
 
-            covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
+            covers = cover_boxes(_saved_covers(svc, p),
                                  info["width"], info["height"])
             effects = [
                 Effect(path=path, kind=e["kind"], at=float(e["at"]), duration=float(e.get("duration", 0)))
@@ -637,6 +637,13 @@ def handle_render(svc: Services, job: dict) -> None:
     finally:
         shutil.rmtree(work, ignore_errors=True)
         _update_project_progress(svc, pid)
+
+
+def _saved_covers(svc: Services, project: dict) -> list:
+    """Watermark covers saved on the video, or none while the administrator has them turned off."""
+    if not watermark_covers_allowed(svc):
+        return []
+    return (loads(project.get("extras_json"), None) or {}).get("covers") or []
 
 
 def _source_path(svc: Services, project: dict, number: int):

@@ -80,6 +80,12 @@ def platform_links_allowed(svc) -> bool:
     return bool(loads(row["value"]))
 
 
+def watermark_covers_allowed(svc) -> bool:
+    """Watermark covers are off until the administrator turns them on. Off is the default."""
+    row = svc.db.one("SELECT value FROM settings WHERE user_id = 'system' AND key = 'allow_watermark_covers'")
+    return bool(loads(row["value"])) if row is not None else False
+
+
 @dataclass
 class Services:
     settings: Settings

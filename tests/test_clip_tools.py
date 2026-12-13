@@ -55,6 +55,8 @@ def test_thumbnails_covers_frame_and_per_clip_edits(client, sample_video):
     pid = _upload(client, sample_video).json()["id"]
     wait_for(client, f"/api/projects/{pid}", lambda p: p["status"] == "awaiting_settings")
 
+    # Watermark covers are off until the administrator turns them on.
+    assert client.put("/api/admin/watermark-covers", json={"open": True}).status_code == 200
     # The frame for drawing covers, then saving two covers on the project.
     frame = client.get(f"/api/projects/{pid}/frame?at=0.3")
     assert frame.status_code == 200 and frame.headers["content-type"] == "image/jpeg"

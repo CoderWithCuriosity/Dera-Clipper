@@ -41,7 +41,10 @@ from .security import (
     SecurityError, check_extension, check_upload_header, decrypt_secret, encrypt_secret, is_platform_link,
     safe_filename, validate_link,
 )
-from .services import Services, build_llm_provider, platform_links_allowed, queue_info, server_load, start_generation
+from .services import (
+    Services, build_llm_provider, platform_links_allowed, queue_info, server_load, start_generation,
+    watermark_covers_allowed,
+)
 from .storage import LocalStorage
 
 log = logging.getLogger("clipper.api")
@@ -190,6 +193,10 @@ class RegistrationBody(BaseModel):
 
 
 class PlatformLinksBody(BaseModel):
+    open: bool
+
+
+class WatermarkBody(BaseModel):
     open: bool
 
 
@@ -444,6 +451,20 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         _audit(s, admin["id"], "youtube_links_on" if body.open else "youtube_links_off", None)
         return {"open": bool(body.open)}
 
+    @app.get("/api/admin/watermark-covers")
+    def admin_get_watermark_covers(_admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        return {"open": watermark_covers_allowed(s)}
+
+    @app.put("/api/admin/watermark-covers")
+    def admin_set_watermark_covers(body: WatermarkBody, admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        s.db.run(
+            "INSERT INTO settings (user_id, key, value) VALUES ('system', 'allow_watermark_covers', ?) "
+            "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+            (dumps(bool(body.open)),),
+        )
+        _audit(s, admin["id"], "watermark_covers_on" if body.open else "watermark_covers_off", None)
+        return {"open": bool(body.open)}
+
     @app.get("/api/admin/audit")
     def admin_audit(limit: int = 50, _admin: dict = admin_dep, s: Services = svc_dep) -> dict:
         rows = s.db.all(
@@ -509,7 +530,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
     # -- health and preflight ----------------------------------------------------
     @app.get("/api/health")
     def health(s: Services = svc_dep) -> dict:
-        return {"ok": True, "mode": settings.mode, "platform_links": platform_links_allowed(s)}
+        return {"ok": True, "mode": settings.mode, "platform_links": platform_links_allowed(s),
+                "watermark_covers": watermark_covers_allowed(s)}
 
     @app.get("/api/preflight")
     def preflight(_admin: dict = admin_dep) -> dict:
@@ -1344,6 +1366,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
     def save_covers(project_id: str, body: CoversBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
         """Watermark covers for the whole project. Clips use them when they are next rendered."""
         row = _owned(s, "projects", project_id, user)
+        if not watermark_covers_allowed(s):
+            raise HTTPException(403, "Watermark covers are turned off on this server")
         if row["status"] in ACTIVE_STATES:
             raise HTTPException(409, "Wait until the project finishes before changing the watermark covers")
         if len(body.areas) > 10:
