@@ -179,6 +179,10 @@ CLIPPER_DATA_DIR=/var/lib/clipper
 # Generated below, never shared. Losing it means saved API keys cannot be read.
 CLIPPER_MASTER_KEY=PASTE-GENERATED-KEY-HERE
 
+# Database. SQLite is the default and was used until the switch in section 16.6.
+# After the switch, every server uses the PostgreSQL database instead:
+# CLIPPER_DATABASE_URL=postgresql://clipper_app:PASSWORD@127.0.0.1:5432/clipper
+
 # The first account that signs up with this email becomes the administrator.
 CLIPPER_ADMIN_EMAIL=YOUR-ADMIN-EMAIL
 # Keep this true until the administrator account exists; then set it to false.
@@ -376,6 +380,8 @@ Alternative without a screen: export a cookies file from your laptop's Chrome wi
 
 ## 10. Deploying a new version of the code
 
+Do this on **every** server that runs the app: the main server and each worker server. A worker server has only the `clipper-worker` service, so the website restart is skipped there.
+
 Do this from your laptop after pushing to git:
 
 1. **Back up the current code** on the server:
@@ -404,7 +410,7 @@ If the server has no git checkout (for example you copied files by hand), use `s
 
 ## 11. Backups and the disk
 
-- **Automatic backups:** the app writes a backup every `CLIPPER_BACKUP_EVERY_HOURS` hours (default 168, weekly) into `/var/lib/clipper/backups`, and keeps the last `CLIPPER_BACKUP_KEEP` (default 8). To run one by hand:
+- **Automatic backups:** the main server writes a backup every `CLIPPER_BACKUP_EVERY_HOURS` hours (default 168, weekly) into `/var/lib/clipper/backups`, and keeps the last `CLIPPER_BACKUP_KEEP` (default 8). With PostgreSQL the backup is a `pg_dump` of the `clipper` database, so the main server needs `postgresql-client` (section 16.2). Worker servers set `CLIPPER_BACKUP_EVERY_HOURS=0`. To run one by hand:
   ```
   sudo -u clipper bash -c "set -a; . /etc/clipper/clipper.env; set +a; cd /opt/clipper && /opt/clipper/.venv/bin/python -m clipper backup"
   ```
@@ -619,6 +625,8 @@ Worker servers were pointed at the same database after the main server, using th
 - Fixed: a worker now filters queued jobs by its own job types in the database, so downloads queued first cannot hide other work (commit `4852ca0`).
 - Each server has its own heavy-job limit (`CLIPPER_HEAVY_JOBS`). Two workers run twice as many heavy jobs as one.
 - The Google login still expires (section 9.4). Only the main server can refresh it.
+- Security groups: the SSH rule on every server must be limited to your own IP. This is a console change; the laptop's AWS account cannot change security groups.
+- PostgreSQL's default local rules (`127.0.0.1`, scram-sha-256) let the main server connect on localhost. Keep the `pg_hba.conf` rule for the VPC narrow; do not open it to `0.0.0.0/0`.
 - The worker servers' SSH access should be limited to your own IP, like the main server.
 
 ---
@@ -656,3 +664,7 @@ Worker servers were pointed at the same database after the main server, using th
 | `/var/lib/clipper/backups` | Automatic backups | `clipper` only |
 | `/opt/puppeteer-tools` | Puppeteer and Chrome for the cookie refresh | Everyone |
 | `/etc/systemd/system/clipper*.service` | The two services | Everyone |
+| `/var/lib/postgresql/18/main` | PostgreSQL data (the `clipper` database) | `postgres` only |
+| `/etc/postgresql/18/main/pg_hba.conf` | Who may connect to PostgreSQL, and from where | `root` / `postgres` |
+| `/root/clipper_app.pw` | Password of the database login used by all servers | `root` only |
+| `/var/lib/clipper/clipper.db.before-postgres` | SQLite copy from just before the switch (rollback) | `clipper` only |
