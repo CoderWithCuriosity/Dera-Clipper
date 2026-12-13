@@ -309,6 +309,8 @@ sudo -u clipper /usr/bin/node --version
 
 ### 9.2 The Google sign-in profile (one time, and again when the login expires)
 
+Shortcut: once the repo is on the server, `sudo /opt/clipper/scripts/login-screen.sh start` does steps 1 to 4 below, and `stop` does step 9. Step 5 to 8 are the same, using the laptop commands in COMMAND.md.
+
 The app keeps the browser profile in `/var/lib/clipper/youtube-profile`. You sign in to Google on the server once, and that session is then reused. It is not guaranteed to last: Google can end it at any time (for example after a password change, "sign out of all sessions", or unusual-activity checks), and each refresh works on a copy of the profile, so Google's rotated cookies do not always reach the saved profile. The server has no screen, so use a virtual screen and a remote viewer:
 
 1. **Install the screen tools:**
