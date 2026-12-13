@@ -532,7 +532,6 @@
           <p class="field-hint">Direct video file links work. Web pages that are not video files are rejected.</p>
         </div>
         ${youtubeNote}
-        <label class="check"><input id="rights" type="checkbox"> I own this content or have permission to process it.</label>
         <div class="row"><button type="submit" id="createBtn">${icon("plus")} Create project</button><span class="muted small" id="newStatus"></span></div>
       </form>
       <form id="combineForm" class="card stack" style="max-width:820px">
@@ -583,7 +582,6 @@
       const file = document.getElementById("file").files[0];
       const url = document.getElementById("url").value.trim();
       const status = document.getElementById("newStatus");
-      if (!document.getElementById("rights").checked) { toast("Please confirm you have the rights to this content."); return; }
       if (!file && !url) { toast("Choose a file or enter a link."); return; }
       if (file && url) { toast("Use either a file or a link, not both."); return; }
       const form = new FormData();
@@ -1406,7 +1404,6 @@
           <div class="dropzone" id="dropBatch">${icon("upload", "i-lg")}<div class="title">Drop videos here</div><div class="field-hint">or click to choose several</div>
             <div class="file" data-file-name></div><input id="b_files" type="file" multiple accept=".mp4,.mov,.webm,.mkv,video/*"></div>
           <div><label for="b_links">Or paste links, one per line</label><textarea id="b_links" rows="3" placeholder="https://example.com/video1.mp4"></textarea></div>
-          <label class="check"><input id="b_rights" type="checkbox"> I own these videos or have permission to process them.</label>
           <div class="row"><button id="addBtn">Add to batch</button><span id="addStatus" class="small muted"></span></div>
         </section>
         <details class="card fold" open>
@@ -1441,7 +1438,6 @@
 
     wireDropzone(document.getElementById("dropBatch"));
     document.getElementById("addBtn").addEventListener("click", async () => {
-      if (!document.getElementById("b_rights").checked) { toast("Please confirm you have the rights to these videos."); return; }
       const files = Array.from(document.getElementById("b_files").files);
       const links = document.getElementById("b_links").value.split("\n").map((l) => l.trim()).filter(Boolean);
       if (!files.length && !links.length) { toast("Choose files or paste links."); return; }
