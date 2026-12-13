@@ -177,8 +177,8 @@ def load_settings() -> Settings:
         admin_email=(_get("ADMIN_EMAIL") or "").strip().lower() or None,
         cookie_secure=_bool("COOKIE_SECURE", mode != "local"),
         login_attempts_per_15_min=_int("LOGIN_ATTEMPTS_PER_15_MIN", 10),
-        backup_every_hours=_int("BACKUP_EVERY_HOURS", 24 if mode != "local" else 0),
-        backup_keep=_int("BACKUP_KEEP", 14),
+        backup_every_hours=_int("BACKUP_EVERY_HOURS", 168 if mode != "local" else 0),  # weekly
+        backup_keep=_int("BACKUP_KEEP", 8),  # 8 weekly backups; older ones are deleted after each new one
         maintenance=_bool("MAINTENANCE", True),
         # Off by default. YouTube's terms do not allow downloads; enable only with that accepted.
         allow_platform_links=_bool("ALLOW_PLATFORM_LINKS", False),

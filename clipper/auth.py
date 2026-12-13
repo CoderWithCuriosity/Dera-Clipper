@@ -77,9 +77,15 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def issue_access_token(settings: Settings, user: dict) -> str:
-    payload = {"sub": user["id"], "role": user["role"], "exp": int(time.time()) + ACCESS_TTL_SECONDS,
+IMPERSONATE_TTL_SECONDS = 30 * 60
+
+
+def issue_access_token(settings: Settings, user: dict, impersonated_by: Optional[str] = None,
+                       ttl: int = ACCESS_TTL_SECONDS) -> str:
+    payload = {"sub": user["id"], "role": user["role"], "exp": int(time.time()) + ttl,
                "jti": secrets.token_hex(8)}
+    if impersonated_by:
+        payload["imp"] = impersonated_by  # the administrator who is viewing this account
     body = _b64(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = _b64(hmac.new(_signing_key(settings), body.encode("ascii"), hashlib.sha256).digest())
     return f"{body}.{sig}"

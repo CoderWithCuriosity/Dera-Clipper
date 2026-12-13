@@ -335,6 +335,15 @@ def test_backups_are_pruned_to_the_keep_count(app_env, monkeypatch):
     assert left == [f"{backup.PREFIX}20200102-000000.zip", f"{backup.PREFIX}20200103-000000.zip"]
 
 
+def test_backups_run_weekly_and_keep_eight_by_default(app_env, monkeypatch):
+    monkeypatch.setenv("CLIPPER_MODE", "vps")
+    monkeypatch.delenv("CLIPPER_BACKUP_EVERY_HOURS", raising=False)
+    monkeypatch.delenv("CLIPPER_BACKUP_KEEP", raising=False)
+    settings = load_settings()
+    assert settings.backup_every_hours == 168
+    assert settings.backup_keep == 8
+
+
 def test_expired_uploads_are_removed_but_clips_kept(app_env, sample_video):
     from clipper.maintenance import cleanup_expired_uploads
     from clipper.services import Services

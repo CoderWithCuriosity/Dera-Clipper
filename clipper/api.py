@@ -21,8 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import effects, libraries, library
 from .auth import (
-    AuthError, RateLimiter, check_password_rules, hash_password, issue_access_token, issue_media_token,
-    issue_refresh_token, read_access_token, read_media_token, revoke_all, rotate_refresh_token, verify_password,
+    AuthError, IMPERSONATE_TTL_SECONDS, RateLimiter, check_password_rules, hash_password, issue_access_token, issue_media_token, issue_refresh_token, read_access_token, read_media_token, revoke_all, rotate_refresh_token, verify_password,
 )
 from .config import ROOT, Settings, load_settings
 from .db import dumps, loads, new_id, now_iso, today
@@ -185,6 +184,10 @@ class ThemeIn(BaseModel):
     description: str = Field(default="", max_length=300)
 
 
+class RegistrationBody(BaseModel):
+    open: bool
+
+
 class AdminUserPatch(BaseModel):
     role: Optional[str] = None
     disabled: Optional[bool] = None
@@ -244,7 +247,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             row = svc.db.one("SELECT * FROM users WHERE id = ?", (payload["sub"],))
             if row is None or row["disabled"]:
                 raise HTTPException(401, "This account is not available")
-            user = {"id": row["id"], "role": row["role"], "email": row["email"]}
+            user = {"id": row["id"], "role": row["role"], "email": row["email"],
+                    "impersonated_by": payload.get("imp")}
         if not limiter.allow(f"api:{user['id']}", settings.api_requests_per_minute, 60):
             raise HTTPException(429, "Too many requests. Wait a minute and try again.")
         return user
@@ -287,11 +291,15 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
     svc_dep = Depends(get_svc)
 
     # -- accounts ------------------------------------------------------------------
+    @app.get("/api/auth/options")
+    def auth_options(s: Services = svc_dep) -> dict:
+        return {"registration_open": _registration_open(s), "sign_in_required": settings.require_auth}
+
     @app.post("/api/auth/register", status_code=201)
     def register(body: AuthBody, request: Request, response: Response, s: Services = svc_dep) -> dict:
         if not settings.require_auth:
             raise HTTPException(400, "Sign-in is turned off in this mode")
-        if not settings.allow_registration:
+        if not _registration_open(s):
             raise HTTPException(403, "Registration is closed. Ask an administrator for an account.")
         email = _clean_email(body.email)
         try:
@@ -322,7 +330,11 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             raise HTTPException(401, "Email or password is wrong")
         if row["disabled"]:
             raise HTTPException(403, "This account has been disabled")
-        return _start_session(s, row["id"], email, row["role"], response)
+        role = row["role"]
+        if settings.admin_email and email == settings.admin_email and role != "admin":
+            s.db.run("UPDATE users SET role = 'admin' WHERE id = ?", (row["id"],))
+            role = "admin"
+        return _start_session(s, row["id"], email, role, response)
 
     @app.post("/api/auth/refresh")
     def refresh(request: Request, response: Response, s: Services = svc_dep) -> dict:
@@ -352,6 +364,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
 
     @app.post("/api/auth/change-password")
     def change_password(body: PasswordBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        if user.get("impersonated_by"):
+            raise HTTPException(403, "Not allowed while an administrator is viewing this account")
         row = s.db.one("SELECT * FROM users WHERE id = ?", (user["id"],))
         if row is None or not verify_password(body.current_password, row["password_hash"]):
             raise HTTPException(400, "The current password is wrong")
@@ -385,6 +399,7 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             if row["role"] == "admin" and body.role != "admin" and _admin_count(s) <= 1:
                 raise HTTPException(400, "There must be at least one administrator")
             changes["role"] = body.role
+            _audit(s, admin["id"], "set_role", user_id, body.role)
         if body.disabled is not None:
             if body.disabled and user_id == admin["id"]:
                 raise HTTPException(400, "You cannot disable your own account")
@@ -395,6 +410,49 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             cols = ", ".join(f"{k} = ?" for k in changes)
             s.db.run(f"UPDATE users SET {cols} WHERE id = ?", (*changes.values(), user_id))
         return {"updated": True}
+
+    @app.get("/api/admin/registration")
+    def admin_get_registration(_admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        return {"open": _registration_open(s)}
+
+    @app.put("/api/admin/registration")
+    def admin_set_registration(body: RegistrationBody, admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        s.db.run(
+            "INSERT INTO settings (user_id, key, value) VALUES ('system', 'allow_registration', ?) "
+            "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+            (dumps(bool(body.open)),),
+        )
+        _audit(s, admin["id"], "registration_open" if body.open else "registration_close", None)
+        return {"open": bool(body.open)}
+
+    @app.get("/api/admin/audit")
+    def admin_audit(limit: int = 50, _admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        rows = s.db.all(
+            "SELECT a.action, a.target_id, a.detail, a.created_at, "
+            "actor.email AS actor_email, target.email AS target_email "
+            "FROM audit_log a LEFT JOIN users actor ON actor.id = a.actor_id "
+            "LEFT JOIN users target ON target.id = a.target_id "
+            "ORDER BY a.created_at DESC LIMIT ?", (max(1, min(limit, 200)),))
+        return {"events": rows}
+
+    @app.post("/api/admin/users/{user_id}/impersonate")
+    def admin_impersonate(user_id: str, admin: dict = admin_dep, s: Services = svc_dep) -> dict:
+        row = s.db.one("SELECT * FROM users WHERE id = ?", (user_id,))
+        if row is None:
+            raise HTTPException(404, "Not found")
+        if row["id"] == admin["id"]:
+            raise HTTPException(400, "That is your own account")
+        if row["role"] == "admin":
+            raise HTTPException(400, "You cannot view another administrator's account")
+        if row["disabled"]:
+            raise HTTPException(400, "This account is disabled")
+        token = issue_access_token(settings, {"id": row["id"], "role": row["role"]},
+                                   impersonated_by=admin["id"], ttl=IMPERSONATE_TTL_SECONDS)
+        _audit(s, admin["id"], "impersonate", row["id"])
+        # No refresh cookie: the view ends when this short-lived token expires.
+        return {"access_token": token, "expires_in": IMPERSONATE_TTL_SECONDS,
+                "user": {"id": row["id"], "email": row["email"], "role": row["role"]},
+                "impersonated_by": admin["email"]}
 
     @app.get("/api/admin/stats")
     def admin_stats(_admin: dict = admin_dep, s: Services = svc_dep) -> dict:
@@ -1438,6 +1496,21 @@ def _cookies_status(settings: Settings) -> dict:
             count += 1
     saved_at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
     return {"saved": True, "youtube_cookies": count, "saved_at": saved_at}
+
+
+def _registration_open(s: Services) -> bool:
+    """The admin's switch wins over the server setting; with no switch set, the server setting applies."""
+    row = s.db.one("SELECT value FROM settings WHERE user_id = 'system' AND key = 'allow_registration'")
+    if row is None:
+        return s.settings.allow_registration
+    return bool(loads(row["value"]))
+
+
+def _audit(s: Services, actor_id: str, action: str, target_id: Optional[str], detail: str = "") -> None:
+    s.db.run(
+        "INSERT INTO audit_log (id, actor_id, action, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (new_id(), actor_id, action, target_id, detail, now_iso()),
+    )
 
 
 def _admin_count(s: Services) -> int:

@@ -139,6 +139,10 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - AWS and server settings (health, preflight, models card, environment) are admin-only.
 - YouTube cookies: any user can upload the cookies file, and everyone uses the file saved last. Cookies are a password: never commit them.
 - Tests: `tests/test_libraries.py` (5 tests). `tests/test_phase3.py::test_storage_quota_blocks_uploads` now sets a 1 MB quota and seeds an over-limit project, since 0 now means no limit.
+- Admin controls (Admin page): sign-up switch (`PUT /api/admin/registration`; the stored switch wins over `CLIPPER_ALLOW_REGISTRATION`). `GET /api/auth/options` tells the sign-in page whether to offer "Create account".
+- `CLIPPER_ADMIN_EMAIL` is the admin account. It becomes admin on sign-up and on sign-in, even if the account was created as a normal user. Other admins are changed from the Admin page.
+- View as: an admin can open a normal user's account (`POST /api/admin/users/{id}/impersonate`). The view uses a 30-minute token with no refresh cookie, so it ends by itself and returns the admin to their own account. Admins cannot be viewed, and the viewed account cannot change its password. Every view is written to `audit_log` and shown on the Admin page.
+- Backups: one automatic backup a week on the server (`BACKUP_EVERY_HOURS` default 168). The 8 most recent are kept (`BACKUP_KEEP` default 8); older ones are deleted after each new backup. Backups are stored in `/var/lib/clipper/backups`, on the same data disk as the app.
 - Admin passwords are never written into files or pasted into chat. Change any password that was pasted into chat.
 
 ## Current server (new AWS account)

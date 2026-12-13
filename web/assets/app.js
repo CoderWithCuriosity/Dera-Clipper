@@ -145,6 +145,11 @@
     const res = await fetch("/api" + path, opts);
     let data = null;
     try { data = await res.json(); } catch (_) { data = null; }
+    if (res.status === 401 && session.adminView && !path.startsWith("/auth/")) {
+      restoreAdminSession();
+      toast("The view of that account has ended. Back to your account.");
+      return api(path, options, false);
+    }
     if (res.status === 401 && session.authRequired && !retried && !path.startsWith("/auth/")) {
       if (await refreshSession()) return api(path, options, true);
       session.token = null;
@@ -175,6 +180,46 @@
       who.hidden = locked;
       who.textContent = signedIn && session.authRequired ? session.user.email : (isAdmin ? "Local profile" : "");
     }
+    renderViewBanner();
+  }
+
+  // -- administrator viewing a user's account ------------------------------------------------------
+  function restoreAdminSession() {
+    if (!session.adminView) return;
+    session.token = session.adminView.token;
+    session.user = session.adminView.user;
+    session.adminView = null;
+  }
+
+  async function startViewAs(userId) {
+    const data = await api(`/admin/users/${encodeURIComponent(userId)}/impersonate`, { method: "POST" });
+    if (!session.adminView) session.adminView = { token: session.token, user: session.user };
+    session.token = data.access_token;
+    session.user = Object.assign({}, data.user, { impersonated_by: data.impersonated_by });
+    renderNav();
+    location.hash = "#/projects";
+    route();
+  }
+
+  function stopViewAs() {
+    restoreAdminSession();
+    renderNav();
+    location.hash = "#/admin";
+    route();
+  }
+
+  function renderViewBanner() {
+    let el = document.getElementById("viewBanner");
+    if (!session.adminView || !session.user) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "viewBanner";
+      el.className = "view-banner";
+      document.body.prepend(el);
+    }
+    el.innerHTML = `<span>Viewing as <strong>${esc(session.user.email)}</strong>. You are seeing what this user sees.</span>` +
+      `<button class="secondary sm" id="stopViewBtn" type="button">Back to my account</button>`;
+    document.getElementById("stopViewBtn").addEventListener("click", stopViewAs);
   }
 
   // -- theme (light and dark) ---------------------------------------------------------------
@@ -287,6 +332,11 @@
     document.getElementById("tabLogin").addEventListener("click", () => setMode("login"));
     document.getElementById("tabRegister").addEventListener("click", () => setMode("register"));
     setMode("login");
+    api("/auth/options").then((o) => {
+      if (o.registration_open) return;
+      document.getElementById("tabRegister").hidden = true;
+      document.getElementById("authHint").textContent = "New accounts are closed. Ask the administrator for one.";
+    }).catch(() => { /* the form still works */ });
     document.getElementById("authForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const body = { email: document.getElementById("a_email").value, password: document.getElementById("a_pass").value };
@@ -338,6 +388,7 @@
 
   async function signOut() {
     try { await api("/auth/logout", { method: "POST" }); } catch (_) { /* already signed out */ }
+    session.adminView = null;
     session.token = null;
     session.user = null;
     renderNav();
@@ -1772,7 +1823,9 @@
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("admin");
     stopPolling();
-    const [users, stats, backups] = await Promise.all([api("/admin/users"), api("/admin/stats"), api("/admin/backups")]);
+    const [users, stats, backups, registration, audit] = await Promise.all([
+      api("/admin/users"), api("/admin/stats"), api("/admin/backups"), api("/admin/registration"), api("/admin/audit?limit=30"),
+    ]);
     const jobs = Object.entries(stats.jobs_by_status).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ") || "none";
     if (token !== routeId) return;
     const cards = [
@@ -1795,9 +1848,18 @@
               <option value="admin" ${u.role === "admin" ? "selected" : ""}>Admin</option></select></td>
             <td class="mono">${esc(u.projects)}</td>
             <td><span class="badge ${u.disabled ? "bad" : "ok"}">${u.disabled ? "Disabled" : "Active"}</span></td>
-            <td><button class="secondary sm" data-disable="${esc(u.id)}" data-state="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button></td>
+            <td class="row" style="gap:8px;flex-wrap:wrap">${u.role === "user" && !u.disabled && u.id !== session.user.id ? `<button class="secondary sm" data-view="${esc(u.id)}">View as</button>` : ""}
+              <button class="secondary sm" data-disable="${esc(u.id)}" data-state="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button></td>
           </tr>`).join("")}
         </tbody></table></div>
+      </section>
+      <section class="card stack" style="margin-top:18px">
+        <div class="card-head"><div class="row"><div class="bubble">${icon("users")}</div><div><h2>Sign-up</h2><div class="desc">${registration.open ? "Anyone with the link can create an account." : "Closed. Only accounts you create or the admin email can sign in."}</div></div></div>
+          <button id="regBtn" class="secondary">${registration.open ? "Turn off registration" : "Turn on registration"}</button></div>
+      </section>
+      <section class="card stack" style="margin-top:18px">
+        <div class="card-head"><div class="row"><div class="bubble">${icon("key")}</div><div><h2>Recent admin actions</h2><div class="desc">Who viewed which account, role changes, and sign-up switches.</div></div></div></div>
+        <ul style="list-style:none;margin:0;padding:0">${audit.events.map((e) => `<li class="small" style="padding:8px 0;border-bottom:1px solid var(--border)"><span class="muted">${esc(e.created_at)}</span> · ${esc(e.actor_email || "")} · <strong>${esc(e.action.replace(/_/g, " "))}</strong>${e.target_email ? " · " + esc(e.target_email) : ""}${e.detail ? " · " + esc(e.detail) : ""}</li>`).join("") || "<li class='muted'>Nothing yet.</li>"}</ul>
       </section>
       <section class="card stack" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("download")}</div><div><h2>Backups</h2><div class="desc">Database, settings, and effect manifests. The master key is never included.</div></div></div>
@@ -1813,6 +1875,17 @@
       try { await api(`/admin/users/${encodeURIComponent(btn.dataset.disable)}`, { method: "PATCH", json: { disabled: btn.dataset.state === "1" } }); viewAdmin(); }
       catch (err) { toast(err.message); }
     }));
+    app.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", async () => {
+      try { await startViewAs(btn.dataset.view); }
+      catch (err) { toast(err.message); }
+    }));
+    document.getElementById("regBtn").addEventListener("click", async () => {
+      try {
+        await api("/admin/registration", { method: "PUT", json: { open: !registration.open } });
+        toast(registration.open ? "Sign-up is now closed" : "Sign-up is now open");
+        viewAdmin();
+      } catch (err) { toast(err.message); }
+    });
     document.getElementById("backupBtn").addEventListener("click", async () => {
       try { const r = await api("/admin/backups", { method: "POST" }); toast("Backup written: " + r.name); viewAdmin(); }
       catch (err) { toast(err.message); }

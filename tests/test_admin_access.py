@@ -1,0 +1,97 @@
+"""Admin controls: sign-up switch, admin email, viewing a user's account, audit log."""
+from fastapi.testclient import TestClient
+
+import clipper.pipeline as pipeline
+from clipper.api import create_app
+from clipper.config import load_settings
+from conftest import FakeEngine
+from test_phase3 import auth_env  # noqa: F401  (shared fixture)
+
+PASSWORD = "correct horse battery"
+
+
+def _bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _client(monkeypatch):
+    monkeypatch.setattr(pipeline, "build_transcription_chain",
+                        lambda svc, user_id, mode: [("local", FakeEngine(duration=40.0))])
+    return create_app(load_settings())
+
+
+def _sign_in_as_admin(c):
+    token = c.post("/api/auth/register", json={"email": "owner@example.com", "password": PASSWORD}).json()
+    return token["access_token"], token["user"]
+
+
+def test_admin_turns_sign_up_off_and_on(auth_env, monkeypatch):
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, _ = _sign_in_as_admin(c)
+        assert c.get("/api/auth/options").json()["registration_open"] is True
+
+        off = c.put("/api/admin/registration", json={"open": False}, headers=_bearer(admin_token))
+        assert off.status_code == 200 and off.json()["open"] is False
+        assert c.get("/api/auth/options").json()["registration_open"] is False
+        blocked = c.post("/api/auth/register", json={"email": "new@example.com", "password": PASSWORD})
+        assert blocked.status_code == 403
+
+        assert c.put("/api/admin/registration", json={"open": True}, headers=_bearer(admin_token)).status_code == 200
+        allowed = c.post("/api/auth/register", json={"email": "new@example.com", "password": PASSWORD})
+        assert allowed.status_code == 201
+
+
+def test_only_admin_can_change_sign_up(auth_env, monkeypatch):
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, _ = _sign_in_as_admin(c)
+        user = c.post("/api/auth/register", json={"email": "u@example.com", "password": PASSWORD}).json()
+        assert c.put("/api/admin/registration", json={"open": False},
+                     headers=_bearer(user["access_token"])).status_code == 403
+
+
+def test_configured_admin_email_becomes_admin_at_sign_in(auth_env, monkeypatch):
+    with TestClient(_client(monkeypatch)) as c:
+        _sign_in_as_admin(c)
+        c.post("/api/auth/register", json={"email": "chief@example.com", "password": PASSWORD})
+    # Same database, now with the admin email configured.
+    monkeypatch.setenv("CLIPPER_ADMIN_EMAIL", "chief@example.com")
+    with TestClient(_client(monkeypatch)) as c:
+        res = c.post("/api/auth/login", json={"email": "chief@example.com", "password": PASSWORD})
+        assert res.status_code == 200
+        assert res.json()["user"]["role"] == "admin"
+
+
+def test_admin_views_a_user_and_the_view_is_limited(auth_env, monkeypatch):
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, admin_user = _sign_in_as_admin(c)
+        staff = c.post("/api/auth/register", json={"email": "staff@example.com", "password": PASSWORD}).json()
+        staff_id = staff["user"]["id"]
+
+        view = c.post(f"/api/admin/users/{staff_id}/impersonate", headers=_bearer(admin_token))
+        assert view.status_code == 200
+        body = view.json()
+        assert body["user"]["email"] == "staff@example.com"
+
+        me = c.get("/api/auth/me", headers=_bearer(body["access_token"])).json()["user"]
+        assert me["id"] == staff_id and me["role"] == "user"
+        assert me["impersonated_by"] == admin_user["id"]
+
+        # The viewed account cannot change its password, and cannot reach admin pages.
+        blocked = c.post("/api/auth/change-password", headers=_bearer(body["access_token"]),
+                         json={"current_password": PASSWORD, "new_password": "another long password"})
+        assert blocked.status_code == 403
+        assert c.get("/api/admin/users", headers=_bearer(body["access_token"])).status_code == 403
+
+        events = c.get("/api/admin/audit", headers=_bearer(admin_token)).json()["events"]
+        assert any(e["action"] == "impersonate" and e["target_email"] == "staff@example.com" for e in events)
+
+
+def test_admin_cannot_view_another_admin_or_self_and_users_cannot_view(auth_env, monkeypatch):
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, admin_user = _sign_in_as_admin(c)
+        assert c.post(f"/api/admin/users/{admin_user['id']}/impersonate",
+                      headers=_bearer(admin_token)).status_code == 400
+        user = c.post("/api/auth/register", json={"email": "plain@example.com", "password": PASSWORD}).json()
+        assert c.post(f"/api/admin/users/{admin_user['id']}/impersonate",
+                      headers=_bearer(user["access_token"])).status_code == 403
+        assert c.get("/api/admin/audit", headers=_bearer(user["access_token"])).status_code == 403
