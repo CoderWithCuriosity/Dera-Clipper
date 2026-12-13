@@ -2,6 +2,7 @@
 visible states: acquiring -> preparing_audio -> transcribing -> awaiting_settings ->
 planning -> rendering -> done (or failed)."""
 from __future__ import annotations
+from . import youtubecookies
 
 import logging
 import shutil
@@ -57,44 +58,81 @@ def build_transcription_chain(svc: Services, user_id: str, mode: str) -> list:
     """Ordered (name, engine) pairs. Each one is tried until one succeeds."""
     return svc.transcription_chain(user_id, mode)
 
-
 def download_platform_link(url: str, work: Path, ffmpeg_location: str, max_bytes: int,
                            cookies_file: Optional[Path] = None) -> Path:
     """Download a YouTube video with yt-dlp. Only a single video is taken (never a playlist),
-    capped at 1080p and at the upload size limit. Runs only when the operator has enabled it."""
+    capped at 1080p and at the upload size limit. Runs only when the operator has enabled it.
+
+    On YouTube's bot check, refresh the cookies from the persistent Chromium profile (via
+    Puppeteer) and retry once. Any other failure is raised as before.
+    """
     try:
         import yt_dlp
     except ImportError as exc:
         raise MediaError("yt-dlp is not installed on this server. Run: pip install yt-dlp") from exc
-    template = str(work / "platform.%(ext)s")
-    options = {
-        # YouTube serves video and audio as separate streams, so merge them (needs FFmpeg).
-        "format": "bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
-        "merge_output_format": "mp4",
-        "outtmpl": template,
-        "noplaylist": True,
-        "max_filesize": max_bytes,
-        "ffmpeg_location": ffmpeg_location,
-        "retries": 2,
-        "socket_timeout": 60,
-        "quiet": True,
-        "no_progress": True,
-        "no_warnings": True,
-        "restrictfilenames": True,
-    }
-    if cookies_file and cookies_file.is_file():
-        options["cookiefile"] = str(cookies_file)
-    try:
+
+    def _run(cookie_path: Optional[Path]) -> Path:
+        template = str(work / "platform.%(ext)s")
+        options = {
+            # YouTube serves video and audio as separate streams, so merge them (needs FFmpeg).
+            "format": "bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
+            "merge_output_format": "mp4",
+            "outtmpl": template,
+            "noplaylist": True,
+            "max_filesize": max_bytes,
+            "ffmpeg_location": ffmpeg_location,
+            "retries": 2,
+            "socket_timeout": 60,
+            "quiet": True,
+            "no_progress": True,
+            "no_warnings": True,
+            "restrictfilenames": True,
+        }
+        if cookie_path and Path(cookie_path).is_file():
+            options["cookiefile"] = str(cookie_path)
         with yt_dlp.YoutubeDL(options) as ydl:
             ydl.download([url])
-    except yt_dlp.utils.DownloadError as exc:
-        raise MediaError("YouTube did not return this video: " + str(exc).replace("ERROR: ", "")[:240]) from exc
-    found = sorted(work.glob("platform.*"))
-    found = [f for f in found if f.suffix.lower() in (".mp4", ".mov", ".webm", ".mkv")]
-    if not found:
-        raise MediaError("The download finished but no video file was found")
-    return found[0]
+        found = sorted(work.glob("platform.*"))
+        found = [f for f in found if f.suffix.lower() in (".mp4", ".mov", ".webm", ".mkv")]
+        if not found:
+            raise MediaError("The download finished but no video file was found")
+        return found[0]
 
+    try:
+        return _run(cookies_file)
+    except yt_dlp.utils.DownloadError as exc:
+        message = str(exc).replace("ERROR: ", "")
+        if not youtubecookies.is_bot_check_error(message):
+            # Not the bot check: refreshing cookies would not help, so raise as before.
+            raise MediaError("YouTube did not return this video: " + message[:240]) from exc
+        log.warning("YouTube bot check hit; refreshing cookies from the persistent profile")
+        try:
+            count = youtubecookies.refresh(
+                _youtube_profile_dir(),
+                cookies_file or _default_cookies_path(),
+                work_root=work,
+            )
+            log.info("Refreshed %d YouTube cookies; retrying the download once", count)
+        except youtubecookies.RefreshError as refresh_exc:
+            log.warning("Could not refresh YouTube cookies: %s", refresh_exc)
+            raise MediaError("YouTube did not return this video: " + message[:240]) from exc
+        try:
+            return _run(cookies_file or _default_cookies_path())
+        except yt_dlp.utils.DownloadError as retry_exc:
+            raise MediaError("YouTube did not return this video: "
+                             + str(retry_exc).replace("ERROR: ", "")[:240]) from retry_exc
+
+
+def _youtube_profile_dir() -> Path:
+    """Where the logged-in Chromium profile lives on the server."""
+    import os
+    return Path(os.environ.get("CLIPPER_YOUTUBE_PROFILE_DIR", "/var/lib/clipper/youtube-profile"))
+
+
+def _default_cookies_path() -> Path:
+    """The cookies file the app was configured to use (same one the upload endpoint writes)."""
+    from .config import load_settings
+    return load_settings().youtube_cookies_file
 
 def download_link(url: str, dst: Path, max_bytes: int) -> None:
     """Stream a direct media link to disk. Every redirect hop is checked against the same
