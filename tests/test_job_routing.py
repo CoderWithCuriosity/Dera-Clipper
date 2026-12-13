@@ -34,3 +34,12 @@ def test_a_worker_limited_to_render_and_transcribe_skips_downloads(app_env, monk
     assert claimed["type"] == "render"
     assert svc.queue.claim() is None  # the download stays queued for the server that has the login
     assert svc.db.one("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued' AND type = 'download'")["n"] == 1
+
+
+def test_queued_downloads_do_not_hide_work_this_server_can_take(app_env, monkeypatch):
+    svc = _svc(app_env, monkeypatch, "plan")
+    for _ in range(120):  # more than the 100 jobs a worker looks at in one pass
+        svc.queue.enqueue("local", None, "download")
+    svc.queue.enqueue("local", None, "plan")
+    claimed = svc.queue.claim()
+    assert claimed is not None and claimed["type"] == "plan"

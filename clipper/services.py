@@ -346,15 +346,17 @@ class JobQueue:
         heavy_free = heavy_running < settings.heavy_jobs_max and memory_has_room()
         light_free = light_running < settings.light_jobs_max
 
-        candidates = db.all(
-            "SELECT id, user_id, type FROM jobs WHERE status = 'queued' AND run_after <= ? "
-            "ORDER BY created_at LIMIT 100",
-            (now_iso(),),
-        )
         allowed = settings.worker_job_types
+        type_sql, params = "", [now_iso()]
+        if allowed:  # filter in the database, so jobs this server cannot take never fill the list
+            type_sql = " AND type IN (" + ",".join("?" * len(allowed)) + ")"
+            params += list(allowed)
+        candidates = db.all(
+            "SELECT id, user_id, type FROM jobs WHERE status = 'queued' AND run_after <= ?" + type_sql +
+            " ORDER BY created_at LIMIT 100",
+            tuple(params),
+        )
         for cand in candidates:
-            if allowed and cand["type"] not in allowed:
-                continue  # this server does not take this kind of job (e.g. YouTube downloads)
             if per_user.get(cand["user_id"], 0) >= settings.max_running_jobs_per_user:
                 continue
             if cand["type"] in HEAVY_TYPES and not heavy_free:
