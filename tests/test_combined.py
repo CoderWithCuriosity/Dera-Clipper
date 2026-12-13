@@ -98,6 +98,7 @@ def test_combined_project_mixed_clips_from_five_or_more(client, sample_video):
     assert clips and all(c["status"] == "done" for c in clips)
     assert all(c["moments"] == 2 for c in clips)
     assert all(len(set(c["sources"])) == 2 for c in clips)  # each clip draws from both videos
+    assert sorted(clips[0]["sources"]) == [0, 1]  # the first clip joins every video by default
 
 
 def test_one_video_is_not_enough_for_a_combined_project(client, sample_video):

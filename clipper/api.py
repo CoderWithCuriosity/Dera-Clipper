@@ -97,6 +97,7 @@ class GenerateBody(BaseModel):
     logo: Optional[LogoBody] = None
     intro: bool = False
     outro: bool = False
+    merge_all: bool = True  # combined projects: the first clip joins every video
 
 
 class LibraryRequestBody(BaseModel):

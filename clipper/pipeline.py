@@ -450,20 +450,25 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
     count = len(usable)
     clip_count = int(p["clip_count"])
     clip_length = float(p["clip_length"])
-    merged = count >= 2 and clip_count < MULTI_MIXED_FROM
+    merge_all = bool((loads(p.get("extras_json"), None) or {}).get("merge_all", True))
+    most = max(2, int(p.get("moments_per_clip") or 2))
+    fewest = min(most, max(2, int(p.get("moments_min") or 2)))
+    mixed_clips = clip_count >= MULTI_MIXED_FROM  # clips that each join moments from several videos
     if count < 2:
         # Only one video worked: plain clips of the requested length, one moment each.
         sizes = [1] * clip_count
-        moment_length, wanted = clip_length, clip_count
-    elif merged:
-        sizes = [count] + [1] * (clip_count - 1)
-        moment_length, wanted = clip_length, clip_count
-    else:
-        most = max(2, int(p.get("moments_per_clip") or 2))
-        fewest = min(most, max(2, int(p.get("moments_min") or 2)))
+    elif merge_all:
+        # The first clip joins every video. The others follow the clip count.
+        rest = clip_count - 1
+        sizes = [count] + (draw_sizes(fewest, most, rest) if mixed_clips and rest else [1] * rest)
+    elif mixed_clips:
         sizes = draw_sizes(fewest, most, clip_count)
-        moment_length = clip_length / ((fewest + most) / 2)
-        wanted = -(-sum(sizes) // max(1, count)) + 1
+    else:
+        sizes = [count] + [1] * (clip_count - 1)  # fewer than 5: one merged clip, the rest single
+    merged = count >= 2 and (merge_all or not mixed_clips)
+    # Mixed clips use shorter moments, so each clip still comes out near the requested length.
+    moment_length = clip_length / ((fewest + most) / 2) if mixed_clips else clip_length
+    wanted = -(-sum(sizes) // max(1, count)) + 1 if mixed_clips else clip_count
 
     # Each video is planned on its own timeline, so the model reads its own times.
     pools: list[list[Moment]] = []
@@ -526,6 +531,8 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
         ))
     svc.db.run_many(statements)
     message = f"Rendering {len(clip_ids)} clips from {count} videos"
+    if merged and clips and len({m.source for m in clips[0]}) < count:
+        message += ". Some videos had no moment that fit in the joined clip"
     if len(clip_ids) < clip_count:
         message += f" (only {len(clip_ids)} of {clip_count} could be built from the moments found)"
     svc.set_project(pid, status="rendering", provider_used=used, progress=0.0, status_message=message)

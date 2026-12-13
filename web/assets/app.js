@@ -767,6 +767,7 @@
           </div>
           ${logoBlock("g", logoCfg, logoRes.logo, "#orientation")}
           ${bumperChecks("g", extrasCfg, brandRes.branding)}
+          ${project.source_type === "multi" ? `<label class="check"><input id="merge_all" type="checkbox" ${project.extras && project.extras.merge_all === false ? "" : "checked"}> Put every video in one clip (the first clip)</label>` : ""}
           <div class="row">
             <button type="submit" ${active ? "disabled" : ""}>${icon("sparkle")} ${project.clips && project.clips.length ? "Regenerate clips" : "Generate clips"}</button>
             <span class="small muted">The first available language model picks the moments. Without one, speech density picks them.</span>
@@ -942,6 +943,7 @@
               ...readMix("g"),
               intro: document.getElementById("g_intro").checked,
               outro: document.getElementById("g_outro").checked,
+              merge_all: document.getElementById("merge_all") ? document.getElementById("merge_all").checked : true,
               logo: readLogo("g"),
             }});
             toast("Generation started");
