@@ -372,12 +372,18 @@ def handle_plan(svc: Services, job: dict) -> None:
         moment_length, wanted = p["clip_length"], p["clip_count"]
         catalog = _effects_catalog(svc, p)
 
+    # Quick mode: the title tells the model what the video is about, every highlight is wanted,
+    # and the clips are kept in the order they happen.
+    quick = bool((loads(p.get("extras_json"), None) or {}).get("quick"))
+    theme = f"{p['title']}: every highlight" if quick else p["theme"]
     moments, used = plan_moments(
-        transcript.segments, p["duration"], p["theme"], moment_length, wanted,
-        providers, effects_catalog=catalog, on_usage=usage, on_failure=failure,
+        transcript.segments, p["duration"], theme, moment_length, wanted,
+        providers, effects_catalog=catalog, on_usage=usage, on_failure=failure, highlights=quick,
     )
     if not moments:
         raise MediaError("No clip moments could be found in this video")
+    if quick:
+        moments.sort(key=lambda m: m.start)
     groups = group_highlights(moments, sizes) if mixed else [[m] for m in moments]
 
     from .effects import finalize_placements
@@ -428,7 +434,10 @@ def handle_plan(svc: Services, job: dict) -> None:
         ))
     svc.db.run_many(statements)
     message = f"Rendering {len(clip_ids)} clips"
-    if len(clip_ids) < p["clip_count"]:
+    if quick:
+        svc.set_project(pid, clip_count=len(clip_ids))  # the number of highlights found
+        message = f"Found {len(clip_ids)} highlights. Making the clips"
+    elif len(clip_ids) < p["clip_count"]:
         if mixed:
             message += f" (only {len(clip_ids)} of {p['clip_count']} could be built from the moments found)"
         else:
@@ -445,6 +454,8 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
     clip gets as many moments as the clip style allows (from fewest to most) and draws them from
     different videos in turn. A clip with fewer moments than the style needs is left out."""
     pid = p["id"]
+    quick = bool((loads(p.get("extras_json"), None) or {}).get("quick"))
+    theme = f"{p['title']}: every highlight" if quick else p["theme"]
     sources = _source_list(p)
     usable = [k for k, src in enumerate(sources) if src.get("ok")]
     count = len(usable)
@@ -479,8 +490,8 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
                  for seg in transcript.segments if source_of(seg["start"]) == k]
         segments_by_source[k] = local
         found, name = plan_moments(
-            local, float(sources[k].get("duration") or 0), p["theme"], moment_length, wanted,
-            providers, effects_catalog=[], on_usage=usage, on_failure=failure,
+            local, float(sources[k].get("duration") or 0), theme, moment_length, wanted,
+            providers, effects_catalog=[], on_usage=usage, on_failure=failure, highlights=quick,
         )
         if used == HEURISTIC:
             used = name

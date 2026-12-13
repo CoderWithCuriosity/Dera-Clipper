@@ -180,6 +180,14 @@ class Services:
 CLIP_STATES_ACTIVE = ("queued", "acquiring", "preparing_audio", "transcribing", "planning", "rendering")
 
 
+# Quick mode: the AI picks every highlight and the settings are fixed. Nothing else is asked.
+QUICK_OPTIONS = {
+    "theme": "Highlights", "clip_length": 20.0, "clip_count": 20, "library": None,
+    "captions_style": "classic", "orientation": "landscape", "resolution": "1080p", "mirror": False,
+    "effects": False, "moments_per_clip": 1, "moments_min": 1, "logo": None, "intro": False, "outro": False,
+}
+
+
 def start_generation(svc: "Services", project: dict, opts: dict) -> None:
     """Store the clip settings on a project and queue planning. Raises ValueError with a
     message the user can act on. Used by the Generate button and by batches."""
@@ -188,6 +196,9 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
 
     from . import libraries
 
+    if opts.get("quick"):
+        opts = {**QUICK_OPTIONS, "quick": True, "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro"))}
+
     owner = svc.db.one("SELECT * FROM users WHERE id = ?", (project["user_id"],))
     if owner is None:
         raise ValueError("The owner of this project no longer exists")
@@ -195,7 +206,7 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
     if not libraries.can_use(svc, owner, lib):
         raise ValueError("You do not have access to that library. Ask its owner for access.")
     theme = opts.get("theme")
-    if theme not in libraries.themes(svc, lib):
+    if not opts.get("quick") and theme not in libraries.themes(svc, lib):
         raise ValueError("Unknown theme")
     try:
         clip_length = float(opts["clip_length"])
@@ -254,7 +265,7 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
         resolution=resolution, moments_per_clip=per_clip, moments_min=fewest, logo_json=dumps(logo),
         extras_json=dumps({**(loads(project.get("extras_json"), None) or {}),
                            "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
-                           "merge_all": bool(opts.get("merge_all", True))}),
+                           "merge_all": bool(opts.get("merge_all", True)), "quick": bool(opts.get("quick"))}),
         error=None, status="planning", status_message="Queued for planning", progress=0.0,
     )
     svc.queue.enqueue(project["user_id"], project["id"], "plan")

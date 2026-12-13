@@ -98,6 +98,7 @@ class GenerateBody(BaseModel):
     intro: bool = False
     outro: bool = False
     merge_all: bool = True  # combined projects: the first clip joins every video
+    quick: bool = False  # the AI chooses every highlight and all settings
 
 
 class LibraryRequestBody(BaseModel):

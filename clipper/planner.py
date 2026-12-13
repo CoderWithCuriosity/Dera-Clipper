@@ -14,6 +14,10 @@ from .llm import InvalidOutput, LLMProvider, run_with_fallback
 log = logging.getLogger("clipper.planner")
 
 HEURISTIC = "heuristic"
+# Words that mark a highlight in sport, reaction and news videos. Used when no model answers.
+HIGHLIGHT_WORDS = ("goal", "scores", "scored", "penalty", "red card", "yellow card", "save", "what a",
+                   "unbelievable", "incredible", "amazing", "wow", "winner", "equal", "header", "volley",
+                   "free kick", "brilliant", "crazy", "insane", "clutch", "unreal")
 SECTION_CHARS = 9000
 # Combined projects put each video's transcript on one shared timeline, this many seconds apart.
 SOURCE_OFFSET = 10_000_000.0
@@ -146,8 +150,10 @@ def normalise_moment(m: dict, clip_length: float, duration: float,
     return out
 
 
-def heuristic_moments(segments: list[dict], clip_length: float, duration: float, count: int) -> list[dict]:
-    """No model available: pick the windows with the densest speech."""
+def heuristic_moments(segments: list[dict], clip_length: float, duration: float, count: int,
+                      highlights: bool = False) -> list[dict]:
+    """No model available: pick the windows with the densest speech. With highlights, windows
+    that contain event words count for more."""
     if not segments:
         return []
     step = max(1.0, clip_length / 2)
@@ -160,6 +166,9 @@ def heuristic_moments(segments: list[dict], clip_length: float, duration: float,
             if seg["end"] <= t or seg["start"] >= end:
                 continue
             words += len(seg["text"].split())
+            if highlights:
+                text = seg["text"].lower()
+                words += 5 * sum(text.count(w) for w in HIGHLIGHT_WORDS)
         candidates.append((words / clip_length, t, end))
         t += step
     if not candidates:
@@ -294,9 +303,10 @@ def plan_moments(
     effects_catalog: Optional[list[dict]] = None,
     on_usage: Optional[Callable] = None,
     on_failure: Optional[Callable] = None,
+    highlights: bool = False,
 ) -> tuple[list[Moment], str]:
     """Return (moments, provider name). The provider name is "heuristic" when no model
-    answered."""
+    answered. With highlights, every distinct highlight is kept, not just the first few."""
     effects_catalog = effects_catalog or []
     starts = [s["start"] for s in segments]
     ends = [s["end"] for s in segments]
@@ -337,9 +347,10 @@ def plan_moments(
         if len(chosen) >= clip_count:
             break
 
-    if len(chosen) < clip_count:
+    if len(chosen) < clip_count and (not highlights or used_provider == HEURISTIC):
         # Not enough model moments. Fill the rest with heuristic picks that do not overlap.
-        for extra in heuristic_moments(segments, clip_length, duration, clip_count * 2):
+        # With highlights and a model that answered, the model's list is kept as it is.
+        for extra in heuristic_moments(segments, clip_length, duration, clip_count * 2, highlights=highlights):
             span = (extra["start"], extra["end"])
             if any(_overlaps(span, t) for t in taken):
                 continue

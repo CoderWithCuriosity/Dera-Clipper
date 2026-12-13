@@ -738,6 +738,18 @@
       const asked = Number(project.clip_count) || 0;
       const short = project.status === "done" && asked > done && done > 0;
       const shortText = `You asked for ${asked} clips, but this video only has room for ${done} of them without repeating a moment. To get more, use a shorter clip length or fewer moments per clip, or upload a longer video.`;
+      // Before any clips exist, ask first: let the AI do everything, or set it yourself.
+      const savedMode = (() => { try { return localStorage.getItem(`clipper-mode-${id}`); } catch (_) { return null; } })();
+      const askMode = project.has_transcript && !(project.clips || []).length && savedMode !== "custom";
+      const modeChoice = askMode ? `
+        <section class="card stack" id="modeChoice">
+          <div><h2 style="margin:0">How do you want to make the clips?</h2>
+          <p class="field-hint">Let the AI do it: it finds every highlight in the video and sets everything for you. Set it myself: you choose the clip length, the number of clips, the style, the captions and the logo.</p></div>
+          <div class="choice-grid">
+            <button type="button" class="choice" id="quickBtn" ${active ? "disabled" : ""}>${icon("sparkle", "i-lg")}<strong>Let the AI do it</strong><span>Every highlight, in the order they happen, with captions. No other settings.</span></button>
+            <button type="button" class="choice" id="customBtn">${icon("sliders", "i-lg")}<strong>Set it myself</strong><span>Choose the length, the number of clips, the moments per clip, the style and the logo.</span></button>
+          </div>
+        </section>` : "";
       const settingsForm = project.has_transcript ? `
         <details class="card fold" open>
         <summary class="card-head fold-head"><div class="row"><div class="bubble">${icon("sliders")}</div>
@@ -882,9 +894,12 @@
           </div>
         </div>
         <section class="card stack" id="statusBox" style="margin-bottom:18px">${statusHtml(project)}</section>
+        ${modeChoice}
+        <div ${askMode ? "hidden" : ""}>
         ${settingsForm}
         ${videoLogoCard}
         ${coverCard}
+        </div>
         ${short ? `<div class="notice warn" id="shortNotice">${icon("alert")}<span>${esc(shortText)}</span></div>` : ""}
         ${clips ? `<div class="page-head" style="margin:28px 0 14px"><div><h2>Clips</h2><p>${done} of ${project.clips.length} ready</p></div></div><div class="clip-list">${clips}</div>` : ""}`);
 
@@ -926,6 +941,21 @@
           ev.currentTarget.disabled = true;
           try { await api(`/projects/${encodeURIComponent(id)}/rerender`, { method: "POST" }); toast("Clips are being made again"); render(); }
           catch (err) { toast(err.message); ev.currentTarget.disabled = false; }
+        });
+        const quickBtn = document.getElementById("quickBtn");
+        if (quickBtn) quickBtn.addEventListener("click", async () => {
+          try {
+            await api(`/projects/${encodeURIComponent(id)}/generate`, { method: "POST", json: {
+              quick: true, theme: "Highlights", clip_length: 20, clip_count: 20,
+            }});
+            toast("The AI is finding every highlight");
+            render();
+          } catch (err) { toast(err.message); }
+        });
+        const customBtn = document.getElementById("customBtn");
+        if (customBtn) customBtn.addEventListener("click", () => {
+          try { localStorage.setItem(`clipper-mode-${id}`, "custom"); } catch (_) { /* private browsing */ }
+          render();
         });
         document.getElementById("genForm").addEventListener("submit", async (ev) => {
           ev.preventDefault();
