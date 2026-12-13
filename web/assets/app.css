@@ -566,5 +566,10 @@ details.fold > summary:focus-visible { outline: 2px solid var(--primary); outlin
 .lib-effects { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
 .lib-effects li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
+/* Pop-up message (for example, fewer clips than asked for) */
+.modal-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 18px; background: rgba(15, 23, 42, 0.5); }
+.modal { width: min(460px, 100%); padding: 22px; box-shadow: var(--shadow); animation: rise-in .22s ease both; }
+.modal h2 { margin: 0; font-size: 1.15rem; }
+
 /* Administrator viewing a user's account */
 .view-banner { position: sticky; top: 0; z-index: 50; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 16px; background: var(--warning-soft); color: var(--text); border-bottom: 1px solid var(--warning); font-size: 14px; }

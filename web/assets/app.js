@@ -291,6 +291,33 @@
     });
   }
 
+  // -- explanation shown once when a project makes fewer clips than asked for -------------------
+  function showShortClipsModal(pid, text) {
+    if (document.getElementById("shortModal")) return;
+    let seen = false;
+    try { seen = localStorage.getItem("clipper-short-ack-" + pid) === "1"; } catch (_) { seen = false; }
+    if (seen) return;
+    const wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.id = "shortModal";
+    wrap.innerHTML = `<div class="modal card stack" role="dialog" aria-modal="true" aria-labelledby="shortTitle">
+      <div class="row"><div class="bubble warn">${icon("alert")}</div><h2 id="shortTitle">Fewer clips than you asked for</h2></div>
+      <p>${esc(text)}</p>
+      <div class="row" style="justify-content:flex-end"><button type="button" id="shortOk">Got it</button></div>
+    </div>`;
+    document.body.appendChild(wrap);
+    const close = () => {
+      try { localStorage.setItem("clipper-short-ack-" + pid, "1"); } catch (_) { /* private mode */ }
+      document.removeEventListener("keydown", onKey);
+      wrap.remove();
+    };
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    document.getElementById("shortOk").addEventListener("click", close);
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    document.addEventListener("keydown", onKey);
+    document.getElementById("shortOk").focus();
+  }
+
   // -- phone navigation: four bottom tabs, the last one opens More ---------------------------
   const TAB_NAMES = ["projects", "new", "libraries"];
 
@@ -601,6 +628,10 @@
         x: v.default_logo_x, y: v.default_logo_y,
       };
       const done = (project.clips || []).filter((c) => c.status === "done").length;
+      // Fewer clips than asked for: the video is too short for that many clips without repeating a moment.
+      const asked = Number(project.clip_count) || 0;
+      const short = project.status === "done" && asked > done && done > 0;
+      const shortText = `You asked for ${asked} clips, but this video only has room for ${done} of them without repeating a moment. To get more, use a shorter clip length or fewer moments per clip, or upload a longer video.`;
       const settingsForm = project.has_transcript ? `
         <details class="card fold" open>
         <summary class="card-head fold-head"><div class="row"><div class="bubble">${icon("sliders")}</div>
@@ -747,6 +778,7 @@
         ${settingsForm}
         ${videoLogoCard}
         ${coverCard}
+        ${short ? `<div class="notice warn" id="shortNotice">${icon("alert")}<span>${esc(shortText)}</span></div>` : ""}
         ${clips ? `<div class="page-head" style="margin:28px 0 14px"><div><h2>Clips</h2><p>${done} of ${project.clips.length} ready</p></div></div><div class="clip-list">${clips}</div>` : ""}`);
 
       if (project.has_transcript) {
@@ -760,6 +792,7 @@
         wireLogo("g", logoRes.logo);
         (project.clips || []).forEach((c) => { if (c.status === "done" || c.status === "failed") wireLogo(`c_${c.id}`, logoRes.logo); });
         wireCovers(id, project);
+        if (short) showShortClipsModal(id, shortText);
         if (videoLogo) {
           fetch(`/api/projects/${encodeURIComponent(id)}/logo/image?v=${encodeURIComponent(videoLogo.uploaded_at || "")}`,
             { headers: { Authorization: "Bearer " + session.token }, cache: "no-store" })

@@ -151,6 +151,7 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - AI providers: a user's own enabled providers are used. A user with none of that kind (language model or cloud transcription) uses the administrator's, and Setup says so. `GET /api/providers` returns `inherited` with names only, never keys.
 - S3 links: the S3 client uses the bucket's region endpoint (`https://s3.<region>.amazonaws.com`). The global endpoint made signed clip links fail (403/400), so clips showed but did not play.
 - A short result says how many clips were asked for and why (the video is too short for that many clips without overlap).
+- Fewer clips than asked: a finished project shows a notice on its page, and a one-time pop-up the first time (remembered per project in the browser under `clipper-short-ack-<id>`).
 - Admin passwords are never written into files or pasted into chat. Change any password that was pasted into chat.
 
 ## Current server (new AWS account)
