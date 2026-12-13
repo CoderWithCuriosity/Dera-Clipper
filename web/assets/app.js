@@ -744,9 +744,9 @@
       const modeChoice = askMode ? `
         <section class="card stack" id="modeChoice">
           <div><h2 style="margin:0">How do you want to make the clips?</h2>
-          <p class="field-hint">Let the AI do it: it finds every highlight in the video and sets everything for you. Set it myself: you choose the clip length, the number of clips, the style, the captions and the logo.</p></div>
+          <p class="field-hint">Let the AI do it: it finds every highlight and sets everything for you. Each clip is as long as its moment needs, up to 2:59. Set it myself: you choose the clip length, the number of clips, the style, the captions and the logo.</p></div>
           <div class="choice-grid">
-            <button type="button" class="choice" id="quickBtn" ${active ? "disabled" : ""}>${icon("sparkle", "i-lg")}<strong>Let the AI do it</strong><span>Every highlight, in the order they happen, with captions. No other settings.</span></button>
+            <button type="button" class="choice" id="quickBtn" ${active ? "disabled" : ""}>${icon("sparkle", "i-lg")}<strong>Let the AI do it</strong><span>Every highlight, in the order they happen, each as long as it needs (up to 2:59), with captions.</span></button>
             <button type="button" class="choice" id="customBtn">${icon("sliders", "i-lg")}<strong>Set it myself</strong><span>Choose the length, the number of clips, the moments per clip, the style and the logo.</span></button>
           </div>
         </section>` : "";
@@ -946,7 +946,7 @@
         if (quickBtn) quickBtn.addEventListener("click", async () => {
           try {
             await api(`/projects/${encodeURIComponent(id)}/generate`, { method: "POST", json: {
-              quick: true, theme: "Highlights", clip_length: 20, clip_count: 20,
+              quick: true, theme: "Highlights", clip_length: 179, clip_count: 20,
             }});
             toast("The AI is finding every highlight");
             render();

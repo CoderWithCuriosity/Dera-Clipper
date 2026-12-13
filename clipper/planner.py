@@ -14,6 +14,7 @@ from .llm import InvalidOutput, LLMProvider, run_with_fallback
 log = logging.getLogger("clipper.planner")
 
 HEURISTIC = "heuristic"
+HIGHLIGHT_WINDOW = 45.0  # seconds per fallback highlight window when no model answers
 # Words that mark a highlight in sport, reaction and news videos. Used when no model answers.
 HIGHLIGHT_WORDS = ("goal", "scores", "scored", "penalty", "red card", "yellow card", "save", "what a",
                    "unbelievable", "incredible", "amazing", "wow", "winner", "equal", "header", "volley",
@@ -132,17 +133,24 @@ def _snap(value: float, points: list[float], tolerance: float = 2.0) -> float:
 
 
 def normalise_moment(m: dict, clip_length: float, duration: float,
-                     starts: list[float], ends: list[float]) -> Optional[dict]:
-    """Snap to sentence boundaries and force the length into the allowed range."""
+                     starts: list[float], ends: list[float], flexible: bool = False) -> Optional[dict]:
+    """Snap to sentence boundaries and force the length into the allowed range. With flexible, the
+    moment keeps the length the model chose (at least 5 seconds, at most clip_length)."""
     s = _snap(max(0.0, m["start"]), starts)
     e = _snap(min(duration, m["end"]), ends)
-    if e - s > clip_length * 1.25:
-        e = s + clip_length
-    if e - s < clip_length * 0.6:
-        e = s + clip_length
-    if e > duration:
-        e = duration
-        s = max(0.0, e - clip_length)
+    if flexible:
+        if e - s > clip_length:
+            e = s + clip_length
+        if e - s < 5.0:
+            e = min(duration, s + 5.0)
+    else:
+        if e - s > clip_length * 1.25:
+            e = s + clip_length
+        if e - s < clip_length * 0.6:
+            e = s + clip_length
+        if e > duration:
+            e = duration
+            s = max(0.0, e - clip_length)
     if e - s < 1.0:
         return None
     out = dict(m)
@@ -331,7 +339,7 @@ def plan_moments(
 
     normalised = []
     for m in candidates:
-        fixed = normalise_moment(m, clip_length, duration, starts, ends)
+        fixed = normalise_moment(m, clip_length, duration, starts, ends, flexible=highlights)
         if fixed:
             normalised.append(fixed)
     normalised.sort(key=lambda m: m["score"], reverse=True)
@@ -350,7 +358,8 @@ def plan_moments(
     if len(chosen) < clip_count and (not highlights or used_provider == HEURISTIC):
         # Not enough model moments. Fill the rest with heuristic picks that do not overlap.
         # With highlights and a model that answered, the model's list is kept as it is.
-        for extra in heuristic_moments(segments, clip_length, duration, clip_count * 2, highlights=highlights):
+        window = min(clip_length, HIGHLIGHT_WINDOW) if highlights else clip_length
+        for extra in heuristic_moments(segments, window, duration, clip_count * 2, highlights=highlights):
             span = (extra["start"], extra["end"])
             if any(_overlaps(span, t) for t in taken):
                 continue

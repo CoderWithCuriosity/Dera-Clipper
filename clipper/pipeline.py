@@ -246,6 +246,39 @@ def handle_transcribe(svc: Services, job: dict) -> None:
     _apply_batch_settings(svc, pid)
 
 
+def quick_theme(project: dict) -> str:
+    """What the model is asked for in quick mode: every highlight, each as long as it needs."""
+    return (f"{project['title']}: every highlight. Each clip can be as long as the moment needs, "
+            f"up to {project['clip_length']:.0f} seconds")
+
+
+_TITLE_STOP = {"the", "and", "for", "with", "from", "video", "videos", "clip", "clips", "part", "final",
+               "copy", "new", "mp4", "mov", "webm", "mkv", "https", "http", "www", "com", "youtu", "youtube",
+               "watch", "live", "full", "of", "in", "on", "to", "vs", "is", "at", "by", "highlight",
+               "highlights", "game", "match", "week"}
+
+
+def common_title(titles: list[str]) -> str:
+    """A title shared by several videos: the words they all have in common, in the order of the
+    first title. Empty when the titles share nothing."""
+    import re
+
+    if len(titles) < 2:
+        return ""
+    words = [re.findall(r"[A-Za-z][A-Za-z']+", t) for t in titles]
+    shared = {w.lower() for w in words[0] if len(w) > 2 and w.lower() not in _TITLE_STOP}
+    for group in words[1:]:
+        shared &= {w.lower() for w in group}
+    kept = [w for w in words[0] if w.lower() in shared]
+    seen: set[str] = set()
+    out = []
+    for w in kept:
+        if w.lower() not in seen:
+            seen.add(w.lower())
+            out.append(w)
+    return " ".join(out)[:120]
+
+
 def _source_list(project: dict) -> list[dict]:
     """The videos of a combined project, in the order they were added. Each one's number is its
     place in this list; that number is how its moments are placed on the shared timeline."""
@@ -310,13 +343,19 @@ def check_combined(svc: Services, parent_id: str) -> None:
         )
         usable = sum(1 for src in sources if src["ok"])
         note = f" {len(errors)} could not be used and are left out." if errors else ""
+        new_title = None
+        if not extras.get("title_given"):
+            # Nothing was typed for the project, so name it after what its videos share.
+            titles = [children[src["id"]]["title"] for src in sources if src["ok"]]
+            new_title = common_title(titles) or "Highlights"
         svc.db.run("UPDATE projects SET extras_json = ?, updated_at = ? WHERE id = ?",
                    (dumps(extras), now_iso(), parent_id))
-        svc.set_project(
-            parent_id, status="awaiting_settings", progress=1.0, duration=round(total, 2),
-            transcription_engine=engine, error=None,
-            status_message=f"{usable} videos ready.{note} Choose a theme and clip settings.",
-        )
+        fields = dict(status="awaiting_settings", progress=1.0, duration=round(total, 2),
+                      transcription_engine=engine, error=None,
+                      status_message=f"{usable} videos ready.{note} Choose a theme and clip settings.")
+        if new_title:
+            fields["title"] = new_title
+        svc.set_project(parent_id, **fields)
     except Exception as exc:
         log.exception("Combining project %s failed", parent_id)
         svc.set_project(parent_id, status="failed", error=str(exc)[:1000], status_message="Something went wrong")
@@ -375,7 +414,7 @@ def handle_plan(svc: Services, job: dict) -> None:
     # Quick mode: the title tells the model what the video is about, every highlight is wanted,
     # and the clips are kept in the order they happen.
     quick = bool((loads(p.get("extras_json"), None) or {}).get("quick"))
-    theme = f"{p['title']}: every highlight" if quick else p["theme"]
+    theme = quick_theme(p) if quick else p["theme"]
     moments, used = plan_moments(
         transcript.segments, p["duration"], theme, moment_length, wanted,
         providers, effects_catalog=catalog, on_usage=usage, on_failure=failure, highlights=quick,
@@ -455,7 +494,7 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
     different videos in turn. A clip with fewer moments than the style needs is left out."""
     pid = p["id"]
     quick = bool((loads(p.get("extras_json"), None) or {}).get("quick"))
-    theme = f"{p['title']}: every highlight" if quick else p["theme"]
+    theme = quick_theme(p) if quick else p["theme"]
     sources = _source_list(p)
     usable = [k for k, src in enumerate(sources) if src.get("ok")]
     count = len(usable)

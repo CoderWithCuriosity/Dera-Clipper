@@ -1,5 +1,6 @@
 """Quick mode: the AI finds every highlight and sets the settings. Event words win without a model."""
 from conftest import wait_for
+from clipper.pipeline import common_title
 from clipper.planner import heuristic_moments
 
 
@@ -19,7 +20,7 @@ def test_quick_mode_makes_one_clip_per_highlight_in_time_order(client, sample_vi
                           data={"title": "Match highlights"}).json()["id"]
     wait_for(client, f"/api/projects/{pid}", lambda p: p["status"] == "awaiting_settings")
     res = client.post(f"/api/projects/{pid}/generate", json={
-        "quick": True, "theme": "Highlights", "clip_length": 20, "clip_count": 20,
+        "quick": True, "theme": "Highlights", "clip_length": 179, "clip_count": 20,
     })
     assert res.status_code == 202, res.text
     done = wait_for(client, f"/api/projects/{pid}", lambda p: p["status"] in ("done", "failed"))
@@ -30,4 +31,12 @@ def test_quick_mode_makes_one_clip_per_highlight_in_time_order(client, sample_vi
     starts = [c["start"] for c in clips]
     assert starts == sorted(starts)  # in the order they happen
     assert all(c["moments"] == 1 for c in clips)
+    assert all(c["length"] <= 40.5 for c in clips)  # a 40-second video cannot give longer clips
     assert done["extras"].get("quick") is True
+
+
+def test_common_title_is_what_the_videos_share():
+    assert common_title(["13/12/2026 Premier League Highlight", "Premier League Goals week 3"]) == "Premier League"
+    assert common_title(["Arsenal vs Chelsea highlight", "Arsenal goals show"]) == "Arsenal"
+    assert common_title(["Alpha clip", "Beta clip"]) == ""  # nothing shared
+    assert common_title(["Only one"]) == ""

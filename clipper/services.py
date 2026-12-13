@@ -181,8 +181,9 @@ CLIP_STATES_ACTIVE = ("queued", "acquiring", "preparing_audio", "transcribing", 
 
 
 # Quick mode: the AI picks every highlight and the settings are fixed. Nothing else is asked.
+QUICK_MAX_SECONDS = 179.0  # 2:59, the longest clip quick mode makes
 QUICK_OPTIONS = {
-    "theme": "Highlights", "clip_length": 20.0, "clip_count": 20, "library": None,
+    "theme": "Highlights", "clip_length": QUICK_MAX_SECONDS, "clip_count": 20, "library": None,
     "captions_style": "classic", "orientation": "landscape", "resolution": "1080p", "mirror": False,
     "effects": False, "moments_per_clip": 1, "moments_min": 1, "logo": None, "intro": False, "outro": False,
 }
@@ -213,6 +214,8 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
         clip_count = int(opts["clip_count"])
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("Clip length and clip count are required") from exc
+    if opts.get("quick") and project.get("duration"):
+        clip_length = min(clip_length, float(project["duration"]))  # a short video cannot hold a longer clip
     if clip_length <= 0:
         raise ValueError("Clip length must be greater than zero")
     if project.get("duration") is None or clip_length > project["duration"]:

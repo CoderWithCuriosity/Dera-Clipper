@@ -1072,7 +1072,7 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
                 (parent_id, user["id"], (title or "").strip() or f"Combined: {count} videos",
                  f"{count} videos", total_bytes or None, settings.mode,
                  f"Working on {count} videos", _transcription_mode(s, user),
-                 dumps({"sources": sources}), now, now),
+                 dumps({"sources": sources, "title_given": bool((title or "").strip())}), now, now),
             )
         except HTTPException:
             for child_id in created:
