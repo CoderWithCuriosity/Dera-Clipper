@@ -300,6 +300,7 @@ def handle_plan(svc: Services, job: dict) -> None:
         finalize_placements(
             svc, p["theme"], moments, transcript,
             language_model_answered=used != HEURISTIC, seed=pid,
+            library_id=p.get("library_id") or "platform",
         )
     else:
         for m in moments:
@@ -357,7 +358,7 @@ def _effects_catalog(svc: Services, project: dict) -> list[dict]:
         return []
     from .effects import catalog_for_planner
 
-    return catalog_for_planner(svc, project["theme"]) if project.get("theme") else []
+    return catalog_for_planner(svc, project["theme"], project.get("library_id") or "platform") if project.get("theme") else []
 
 
 def handle_render(svc: Services, job: dict) -> None:

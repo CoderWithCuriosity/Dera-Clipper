@@ -168,11 +168,11 @@ def load_settings() -> Settings:
         host=_get("HOST", "127.0.0.1" if mode == "local" else "0.0.0.0"),
         port=_int("PORT", 8000),
         max_effects_per_clip=_int("MAX_EFFECTS_PER_CLIP", 4),
-        max_projects_per_user_per_day=_int("MAX_PROJECTS_PER_USER_PER_DAY", 50),
+        max_projects_per_user_per_day=_int("MAX_PROJECTS_PER_USER_PER_DAY", 0),  # 0 = no limit
         api_requests_per_minute=_int("API_REQUESTS_PER_MINUTE", 300),
         job_max_attempts=_int("JOB_MAX_ATTEMPTS", 3),
         max_running_jobs_per_user=_int("MAX_RUNNING_JOBS_PER_USER", 2),
-        user_storage_quota_mb=_int("USER_STORAGE_QUOTA_MB", 10240),
+        user_storage_quota_mb=_int("USER_STORAGE_QUOTA_MB", 0),  # 0 = no limit
         allow_registration=_bool("ALLOW_REGISTRATION", True),
         admin_email=(_get("ADMIN_EMAIL") or "").strip().lower() or None,
         cookie_secure=_bool("COOKIE_SECURE", mode != "local"),

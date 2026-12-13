@@ -159,8 +159,16 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
     from . import effects
     from .media import ORIENTATIONS, RESOLUTIONS, caption_styles
 
+    from . import libraries
+
+    owner = svc.db.one("SELECT * FROM users WHERE id = ?", (project["user_id"],))
+    if owner is None:
+        raise ValueError("The owner of this project no longer exists")
+    lib = libraries.get(svc, opts["library"]) if opts.get("library") else libraries.personal(svc, owner)
+    if not libraries.can_use(svc, owner, lib):
+        raise ValueError("You do not have access to that library. Ask its owner for access.")
     theme = opts.get("theme")
-    if theme not in effects.list_themes(svc):
+    if theme not in libraries.themes(svc, lib):
         raise ValueError("Unknown theme")
     try:
         clip_length = float(opts["clip_length"])
@@ -213,6 +221,7 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
     svc.set_project(
         project["id"], theme=theme, clip_length=clip_length, clip_count=clip_count,
         mirror=1 if opts.get("mirror") else 0, captions_style=captions, orientation=orientation,
+        library_id=lib["id"],
         effects_enabled=1 if opts.get("effects", True) else 0,
         resolution=resolution, moments_per_clip=per_clip, moments_min=fewest, logo_json=dumps(logo),
         extras_json=dumps({**(loads(project.get("extras_json"), None) or {}),

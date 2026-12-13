@@ -107,6 +107,9 @@ def _transcribe_for_cache(svc, path: Path) -> Optional[dict]:
 
 
 def rescan(svc) -> dict:
+    from .libraries import ensure_platform
+
+    ensure_platform(svc)
     summary = ScanSummary(warnings=[])
     seen: set[str] = set()
     ff = svc.ffmpeg
@@ -172,7 +175,8 @@ def rescan(svc) -> dict:
 
             svc.db.run(
                 "INSERT INTO effects (id, theme, kind, file_name, storage_key, duration, content_hash, "
-                "transcript_json, tags_json, license, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "transcript_json, tags_json, license, created_at, library_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'platform') "
                 "ON CONFLICT (id) DO UPDATE SET theme = excluded.theme, kind = excluded.kind, "
                 "duration = excluded.duration, content_hash = excluded.content_hash, "
                 "transcript_json = excluded.transcript_json, tags_json = excluded.tags_json, "
@@ -182,8 +186,9 @@ def rescan(svc) -> dict:
             )
             seen.add(effect_id)
 
-    # Remove effects whose files were deleted or removed from a manifest.
-    for row in svc.db.all("SELECT id FROM effects"):
+    # Remove original-library effects whose files were deleted or removed from a manifest.
+    # Effects in user libraries are not on disk, so they are never removed here.
+    for row in svc.db.all("SELECT id FROM effects WHERE library_id = 'platform'"):
         if row["id"] not in seen:
             svc.db.run("DELETE FROM effects WHERE id = ?", (row["id"],))
     summary.effects = len(seen)
@@ -192,17 +197,17 @@ def rescan(svc) -> dict:
 
 # -- planner catalog ------------------------------------------------------------
 
-def _rows(svc, theme: str) -> list[dict]:
-    return svc.db.all("SELECT * FROM effects WHERE theme = ? ORDER BY id", (theme,))
+def _rows(svc, theme: str, library_id: str = "platform") -> list[dict]:
+    return svc.db.all("SELECT * FROM effects WHERE theme = ? AND library_id = ? ORDER BY id", (theme, library_id))
 
 
 def _name_of(row: dict) -> str:
     return Path(row["file_name"]).stem.replace("_", " ").replace("-", " ")
 
 
-def catalog_for_planner(svc, theme: str) -> list[dict]:
+def catalog_for_planner(svc, theme: str, library_id: str = "platform") -> list[dict]:
     out = []
-    for row in _rows(svc, theme):
+    for row in _rows(svc, theme, library_id):
         transcript = loads(row["transcript_json"], None)
         item = {
             "id": row["id"],
@@ -287,9 +292,10 @@ def _fallback(moment, catalog: dict, boundaries: list[float], max_n: int, seed: 
     return out
 
 
-def finalize_placements(svc, theme: str, moments: list, transcript, language_model_answered: bool, seed: str) -> None:
+def finalize_placements(svc, theme: str, moments: list, transcript, language_model_answered: bool, seed: str,
+                        library_id: str = "platform") -> None:
     """Turn each moment's proposals into checked placements, stored relative to the clip start."""
-    catalog = {row["id"]: row for row in _rows(svc, theme)}
+    catalog = {row["id"]: row for row in _rows(svc, theme, library_id)}
     max_n = svc.settings.max_effects_per_clip
     boundaries = sentence_boundaries(transcript)
     for m in moments:

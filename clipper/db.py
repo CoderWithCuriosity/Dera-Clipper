@@ -123,6 +123,21 @@ CREATE TABLE IF NOT EXISTS effects (
     license TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS libraries (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT,                 -- NULL for the original library (owned by the platform admin)
+    name TEXT NOT NULL,
+    is_platform INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_access (
+    library_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    status TEXT NOT NULL,          -- requested | granted
+    requested_at TEXT NOT NULL,
+    decided_at TEXT,
+    PRIMARY KEY (library_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS clips (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
@@ -247,6 +262,8 @@ class Database:
             ("projects", "moments_min", "INTEGER NOT NULL DEFAULT 1"),      # fewest moments in a mixed clip
             ("projects", "extras_json", "TEXT"),                            # {"intro": bool, "outro": bool}
             ("clips", "texts_json", "TEXT"),                                # title and description history
+            ("effects", "library_id", "TEXT NOT NULL DEFAULT 'platform'"),  # which library the effect belongs to
+            ("projects", "library_id", "TEXT"),                             # library the project's theme comes from
         ]
         with self._conn() as conn:
             for table, column, decl in additions:

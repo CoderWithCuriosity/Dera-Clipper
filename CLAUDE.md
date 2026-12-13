@@ -59,7 +59,7 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - Local Whisper model `small` is not downloaded yet (downloads on first use).
 - Local tests run with `python -m pytest` after `python scripts/make_placeholder_effects.py`.
 
-## AWS server (live)
+## AWS server (old account, superseded)
 
 - Instance: `i-0cbb56b7512339129`, `c7i-flex.large` (4 GB RAM, 2 vCPU), Ubuntu 24.04, 30 GB gp3. Free-tier-eligible type on this account; `t3.medium` was refused.
 - Public IP: `98.80.138.91`. Site: `http://98.80.138.91` (HTTP only, no domain yet).
@@ -128,6 +128,26 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - The database is `/var/lib/clipper/clipper.db`, readable only by `clipper`. Migrations run on start. They only add columns.
 - Long videos were the cause of crashes: a 1 h 52 min video used about 3.5 GB, and the kernel's OOM killer ended the process repeatedly. Transcription now runs in 10-minute pieces. Do not put heavy work back in the web process.
 - Logo and page caching: the browser kept old copies of the logo and of `app.js`. The logo URL includes its upload time, and the page sends `no-cache` with versioned script links. If a browser still shows old UI, a reload should fix it.
+
+## Per-user libraries, limits, and cookies (latest)
+
+- Libraries: each user has their own library of sound effects and B-roll, with no storage limit. The admin's library is the "original" library (platform library). Code: `clipper/libraries.py`; tables `libraries` and `library_access` in `clipper/db.py`; effects have `library_id` (default `platform`).
+- Access: a user can request access to the admin's library or to another user's library, either by choosing it or by typing that user's email. The owner or admin grants or refuses; access can be revoked. Requests by email go to that person's personal library. Routes: `GET /api/libraries`, `POST /api/libraries/request`, `PUT /api/libraries/{lib}/access/{user}`, `GET/POST /api/libraries/{lib}/effects`, `DELETE /api/libraries/{lib}/effects/{eid}`. Page: `#/libraries`.
+- Projects record the library they use (`projects.library_id`). The theme list follows that library (`/api/themes?library=`).
+- Limits: `MAX_PROJECTS_PER_USER_PER_DAY` and `USER_STORAGE_QUOTA_MB` default to 0, which means no limit. `MAX_RUNNING_JOBS_PER_USER=2` stays on purpose: at most two of one user's jobs run at once so one user cannot take every worker.
+- Logo, setup (own AI providers, intro and outro) are per user.
+- AWS and server settings (health, preflight, models card, environment) are admin-only.
+- YouTube cookies: any user can upload the cookies file, and everyone uses the file saved last. Cookies are a password: never commit them.
+- Tests: `tests/test_libraries.py` (5 tests). `tests/test_phase3.py::test_storage_quota_blocks_uploads` now sets a 1 MB quota and seeds an over-limit project, since 0 now means no limit.
+- Admin passwords are never written into files or pasted into chat. Change any password that was pasted into chat.
+
+## Current server (new AWS account)
+
+- The account in the sections above is superseded. The new account is 904428108851, region eu-north-1 (other regions are blocked by an organization policy).
+- Instance `i-0b6ff4b1a83be616b` (c7i-flex.large, 4 GB RAM), Ubuntu, root volume 8 GiB plus a 20 GiB data volume mounted at `/var/lib/clipper`. Elastic IP 13.51.202.54. Site: http://13.51.202.54.
+- Storage: S3 bucket `clipper-904428108851-eu-north-1`, public access blocked. The instance uses role `clipper-server-role` (bucket-only policy). No access keys on the server.
+- Services: `clipper` (web) and `clipper-worker`. Settings: `/etc/clipper/clipper.env`. SSH key: `C:\Users\hp\.ssh\clipper.pem`, user `ubuntu`.
+- Registration is open until the admin has signed up. The first account becomes admin. Set `CLIPPER_ADMIN_EMAIL` to the admin's email and close registration afterward.
 
 ## Lessons from testing
 

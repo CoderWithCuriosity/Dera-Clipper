@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import effects, library
+from . import effects, libraries, library
 from .auth import (
     AuthError, RateLimiter, check_password_rules, hash_password, issue_access_token, issue_media_token,
     issue_refresh_token, read_access_token, read_media_token, revoke_all, rotate_refresh_token, verify_password,
@@ -81,6 +81,7 @@ class LogoBody(BaseModel):
 
 class GenerateBody(BaseModel):
     theme: str
+    library: Optional[str] = None  # library the theme and effects come from; unset = your own
     clip_length: float = Field(gt=0)
     clip_count: int = Field(ge=1, le=20)
     mirror: bool = False
@@ -93,6 +94,15 @@ class GenerateBody(BaseModel):
     logo: Optional[LogoBody] = None
     intro: bool = False
     outro: bool = False
+
+
+class LibraryRequestBody(BaseModel):
+    library_id: Optional[str] = None  # ask for this library, or
+    email: Optional[str] = None       # ask for the library of the user with this email
+
+
+class AccessBody(BaseModel):
+    grant: bool
 
 
 class CopySelectBody(BaseModel):
@@ -432,8 +442,12 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
 
     # -- themes and effects ------------------------------------------------------
     @app.get("/api/themes")
-    def themes(s: Services = svc_dep) -> dict:
-        return {"themes": effects.list_themes(s)}
+    def themes(library: Optional[str] = None, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Themes of the original library, or of a library the user can use (?library=<id>)."""
+        if not library:
+            return {"themes": effects.list_themes(s)}
+        lib = _library_for(s, library, user)
+        return {"themes": libraries.themes(s, lib), "library": lib["id"]}
 
     # -- settings ----------------------------------------------------------------
     @app.get("/api/settings")
@@ -807,11 +821,11 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             "SELECT COUNT(*) AS n FROM projects WHERE user_id = ? AND created_at >= ?",
             (user["id"], today()),
         )["n"]
-        if today_count >= settings.max_projects_per_user_per_day:
+        if settings.max_projects_per_user_per_day > 0 and today_count >= settings.max_projects_per_user_per_day:
             raise HTTPException(429, "Daily project limit reached")
         used_mb = (s.db.one("SELECT COALESCE(SUM(file_size), 0) AS n FROM projects WHERE user_id = ?",
                             (user["id"],))["n"] or 0) / 1048576
-        if used_mb >= settings.user_storage_quota_mb:
+        if settings.user_storage_quota_mb > 0 and used_mb >= settings.user_storage_quota_mb:
             raise HTTPException(413, "Your storage quota is full. Delete old projects to free space.")
         if bool(file) == bool(url and url.strip()):
             raise HTTPException(400, "Send either a file or a link, not both and not neither")
@@ -1180,13 +1194,83 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         ])
         return {"deleted": True}
 
-    # -- YouTube cookies (admin) -----------------------------------------------------
+    # -- libraries of effects ------------------------------------------------------------
+    @app.get("/api/libraries")
+    def libraries_overview(user: dict = user_dep, s: Services = svc_dep) -> dict:
+        return libraries.overview(s, user)
+
+    @app.post("/api/libraries/request", status_code=201)
+    def request_library(body: LibraryRequestBody, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        try:
+            if body.library_id:
+                return libraries.request_access(s, user, libraries.get(s, body.library_id))
+            return libraries.request_by_email(s, user, body.email or "")
+        except libraries.LibraryError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.put("/api/libraries/{library_id}/access/{user_id}")
+    def decide_library_access(library_id: str, user_id: str, body: AccessBody, user: dict = user_dep,
+                              s: Services = svc_dep) -> dict:
+        """Grant access (grant true), or refuse a request or remove a grant (grant false)."""
+        try:
+            lib = libraries.get(s, library_id)
+            libraries.decide(s, user, lib, user_id, body.grant)
+        except libraries.LibraryError as exc:
+            raise HTTPException(404, str(exc))
+        except libraries.NotAllowed as exc:
+            raise HTTPException(403, str(exc))
+        return {"library_id": library_id, "user_id": user_id, "granted": body.grant}
+
+    @app.get("/api/libraries/{library_id}/effects")
+    def library_effects(library_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        lib = _library_for(s, library_id, user)
+        return {"library": {"id": lib["id"], "name": lib["name"], "is_platform": bool(lib["is_platform"])},
+                "effects": libraries.effects_in(s, lib["id"]), "can_edit": libraries.can_edit(user, lib)}
+
+    @app.post("/api/libraries/{library_id}/effects", status_code=201)
+    def add_library_effect(library_id: str, theme: str = Form(...), kind: str = Form(...),
+                           file: UploadFile = File(...), user: dict = user_dep, s: Services = svc_dep) -> dict:
+        lib = _library_for(s, library_id, user)
+        if not libraries.can_edit(user, lib):
+            raise HTTPException(403, "Only the owner of this library can add effects to it")
+        work = settings.work_dir / "effect-uploads"
+        work.mkdir(parents=True, exist_ok=True)
+        tmp = work / f"{new_id()}{Path(file.filename or '').suffix.lower()}"
+        size = 0
+        try:
+            with tmp.open("wb") as fh:
+                while chunk := file.file.read(1 << 20):
+                    size += len(chunk)
+                    if size > libraries.MAX_EFFECT_BYTES:
+                        raise HTTPException(413, "That file is too large for an effect")
+                    fh.write(chunk)
+            return libraries.add_effect(s, lib, user, theme, kind, tmp, file.filename or "")
+        except libraries.LibraryError as exc:
+            raise HTTPException(400, str(exc))
+        except libraries.NotAllowed as exc:
+            raise HTTPException(403, str(exc))
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    @app.delete("/api/libraries/{library_id}/effects/{effect_id}")
+    def delete_library_effect(library_id: str, effect_id: str, user: dict = user_dep,
+                              s: Services = svc_dep) -> dict:
+        lib = _library_for(s, library_id, user)
+        try:
+            libraries.remove_effect(s, lib, user, effect_id)
+        except libraries.LibraryError as exc:
+            raise HTTPException(404, str(exc))
+        except libraries.NotAllowed as exc:
+            raise HTTPException(403, str(exc))
+        return {"deleted": True}
+
+    # -- YouTube cookies: any signed-in user can upload; one file is used by everyone ----
     @app.get("/api/admin/youtube-cookies")
-    def youtube_cookies_status(_admin: dict = admin_dep) -> dict:
+    def youtube_cookies_status(_user: dict = user_dep) -> dict:
         return _cookies_status(settings)
 
     @app.post("/api/admin/youtube-cookies", status_code=201)
-    def upload_youtube_cookies(file: UploadFile = File(...), _admin: dict = admin_dep) -> dict:
+    def upload_youtube_cookies(file: UploadFile = File(...), _user: dict = user_dep) -> dict:
         raw = file.file.read(MAX_COOKIES_BYTES + 1)
         if len(raw) > MAX_COOKIES_BYTES:
             raise HTTPException(413, "That file is too large to be a cookies file")
@@ -1212,7 +1296,7 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         return _cookies_status(settings)
 
     @app.delete("/api/admin/youtube-cookies")
-    def delete_youtube_cookies(_admin: dict = admin_dep) -> dict:
+    def delete_youtube_cookies(_user: dict = user_dep) -> dict:
         settings.youtube_cookies_file.unlink(missing_ok=True)
         return _cookies_status(settings)
 
@@ -1407,6 +1491,17 @@ def _check_clip_options(captions: str, orientation: str, resolution: str) -> Non
         raise HTTPException(400, "Unknown orientation")
     if resolution not in RESOLUTIONS:
         raise HTTPException(400, "Unknown resolution")
+
+
+def _library_for(svc: Services, library_id: str, user: dict) -> dict:
+    """A library the user is allowed to use. Anything else looks like a missing item."""
+    try:
+        lib = libraries.get(svc, library_id)
+    except libraries.LibraryError:
+        raise HTTPException(404, "Not found")
+    if not libraries.can_use(svc, user, lib):
+        raise HTTPException(403, "You do not have access to this library. Ask its owner for access.")
+    return lib
 
 
 def _owned(svc: Services, table: str, row_id: str, user: dict) -> dict:
@@ -1609,6 +1704,7 @@ def _project_view(svc: Services, row: dict, with_clips: bool = True) -> dict:
         "captions_style": row["captions_style"],
         "orientation": row["orientation"],
         "resolution": row["resolution"],
+        "library_id": row.get("library_id") or "platform",
         "moments_per_clip": row.get("moments_per_clip") or 1,
         "moments_min": row.get("moments_min") or 1,
         "extras": loads(row.get("extras_json"), None) or {"intro": False, "outro": False},

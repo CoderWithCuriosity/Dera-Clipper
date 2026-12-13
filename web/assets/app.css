@@ -504,3 +504,10 @@ details.fold > summary:focus-visible { outline: 2px solid var(--primary); outlin
 .thumb-opt { margin: 0; }
 .thumb-opt img { width: 100%; display: block; border-radius: 6px; cursor: pointer; border: 2px solid transparent; background: #111; }
 .thumb-opt img:hover { border-color: #888; }
+
+/* Libraries page */
+.lib-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lib-list li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lib-list button.on { border-color: #888; font-weight: 600; }
+.lib-effects { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.lib-effects li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

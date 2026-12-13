@@ -496,9 +496,13 @@
         return;
       }
       lastSig = sig;
-      const [themes, s, logoRes, brandRes] = await Promise.all([api("/themes"), api("/settings"), api("/logo"), api("/branding")]);
+      const [libsRes, s, logoRes, brandRes] = await Promise.all([api("/libraries"), api("/settings"), api("/logo"), api("/branding")]);
+      const myLibrary = (libsRes.libraries.find((l) => l.mine) || libsRes.libraries[0] || {}).id;
+      const libId = project.library_id || myLibrary;
+      const themes = await api("/themes?library=" + encodeURIComponent(libId));
       const v = s.values;
       const cur = {
+        library: libId,
         theme: project.theme || v.default_theme,
         clip_length: project.clip_length || v.default_clip_length,
         clip_count: project.clip_count || v.default_clip_count,
@@ -522,6 +526,8 @@
             <div><h2>Clip settings</h2><div class="desc">Choose how the clips should look and sound.</div></div></div></summary>
         <form id="genForm" class="stack">
           <div class="field-grid">
+            <div><label for="library">Library</label><select id="library">${libsRes.libraries.map((l) => `<option value="${esc(l.id)}" ${l.id === cur.library ? "selected" : ""}>${esc(l.name)}${l.mine ? " (yours)" : ""}</option>`).join("")}</select>
+              <p class="field-hint">The theme and effects come from this library. <a href="#/libraries">Manage libraries</a></p></div>
             <div><label for="theme">Theme</label><select id="theme">${themes.themes.map((t) => `<option ${t === cur.theme ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
             <div><label for="clip_length">Clip length (seconds)</label><input id="clip_length" type="number" min="1" step="1" max="${Math.floor(project.duration)}" value="${esc(Math.round(cur.clip_length))}" required>
               <p class="field-hint">Up to ${fmtDuration(project.duration)}</p></div>
@@ -639,6 +645,12 @@
         ${clips ? `<div class="page-head" style="margin:28px 0 14px"><div><h2>Clips</h2><p>${done} of ${project.clips.length} ready</p></div></div><div class="clip-list">${clips}</div>` : ""}`);
 
       if (project.has_transcript) {
+        document.getElementById("library").addEventListener("change", async (ev) => {
+          try {
+            const t = await api("/themes?library=" + encodeURIComponent(ev.target.value));
+            document.getElementById("theme").innerHTML = t.themes.map((name) => `<option>${esc(name)}</option>`).join("");
+          } catch (err) { toast(err.message); }
+        });
         wireMix("g");
         wireLogo("g", logoRes.logo);
         (project.clips || []).forEach((c) => { if (c.status === "done" || c.status === "failed") wireLogo(`c_${c.id}`, logoRes.logo); });
@@ -648,6 +660,7 @@
           try {
             await api(`/projects/${encodeURIComponent(id)}/generate`, { method: "POST", json: {
               theme: document.getElementById("theme").value,
+              library: document.getElementById("library").value,
               clip_length: Number(document.getElementById("clip_length").value),
               clip_count: Number(document.getElementById("clip_count").value),
               mirror: document.getElementById("mirror").checked,
@@ -1000,6 +1013,116 @@
     load();
   }
 
+  // -- libraries: your own library of effects, and access to other people's ---------------------
+  let libPick = null;
+  const KIND_LABEL = { sound: "Sound effect", broll: "B-roll video" };
+
+  async function viewLibraries() {
+    const token = routeId;
+    setNav("libraries");
+    stopPolling();
+    const ov = await api("/libraries");
+    if (token !== routeId) return;
+    const lib = ov.libraries.find((l) => l.id === libPick) || ov.libraries[0];
+    libPick = lib.id;
+    const eff = await api(`/libraries/${encodeURIComponent(lib.id)}/effects`);
+    if (token !== routeId) return;
+
+    const byTheme = {};
+    eff.effects.forEach((e) => { (byTheme[e.theme] = byTheme[e.theme] || []).push(e); });
+    const groups = Object.entries(byTheme).map(([theme, list]) => `
+      <h3>${esc(theme)}</h3>
+      <ul class="lib-effects">${list.map((e) => `<li><span>${esc(e.name)}</span> <span class="tag">${esc(KIND_LABEL[e.kind] || e.kind)}</span>
+        ${e.duration ? `<span class="tiny muted">${e.duration.toFixed(1)} s</span>` : ""}
+        ${eff.can_edit ? `<button class="danger secondary sm" data-fx-del="${esc(e.id)}">${icon("trash")} Remove</button>` : ""}</li>`).join("")}</ul>`).join("");
+
+    const addForm = eff.can_edit ? `
+      <form id="addFx" class="stack">
+        <div class="field-grid">
+          <div><label for="fxTheme">Theme</label><input id="fxTheme" placeholder="Funny" maxlength="40" required></div>
+          <div><label for="fxKind">Kind</label><select id="fxKind"><option value="sound">Sound effect</option><option value="broll">B-roll video</option></select></div>
+        </div>
+        <div><label for="fxFile">File</label><input id="fxFile" type="file" accept=".wav,.mp3,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv" required></div>
+        <div class="row"><button type="submit">${icon("upload")} Add to this library</button></div>
+      </form>` : "";
+
+    const incoming = ov.incoming.length
+      ? ov.incoming.map((r) => `<li><strong>${esc(r.email)}</strong> wants to use <em>${esc(r.library)}</em>
+          <div class="row"><button class="sm" data-grant="${esc(r.library_id)}" data-user="${esc(r.user_id)}" data-on="1">${icon("check")} Grant</button>
+          <button class="danger secondary sm" data-grant="${esc(r.library_id)}" data-user="${esc(r.user_id)}" data-on="0">Refuse</button></div></li>`).join("")
+      : `<li class="muted">No requests waiting.</li>`;
+    const grants = ov.grants.length
+      ? ov.grants.map((g) => `<li>${esc(g.email)} can use a library you own
+          <button class="danger secondary sm" data-grant="${esc(g.library_id)}" data-user="${esc(g.user_id)}" data-on="0">Revoke</button></li>`).join("")
+      : `<li class="muted">Nobody has access yet.</li>`;
+    const outgoing = ov.outgoing.length
+      ? ov.outgoing.map((o) => `<li>Requested <em>${esc(o.library)}</em>. Waiting for the owner.</li>`).join("")
+      : `<li class="muted">No pending requests.</li>`;
+
+    setPage(`
+      <div class="page-head"><div><span class="eyebrow">Effects</span><h1>Libraries</h1>
+        <p>Your own library holds the sounds and B-roll your clips can use. Another library is shared only when its owner grants access.</p></div></div>
+      <div class="split">
+        <section class="card stack">
+          <h2>Libraries you can use</h2>
+          <ul class="lib-list">${ov.libraries.map((l) => `<li><button class="secondary sm ${l.id === lib.id ? "on" : ""}" data-lib="${esc(l.id)}">${esc(l.name)}</button>
+            <span class="tag">${l.mine ? "Yours" : esc(l.label)}</span>${l.can_edit ? ` <span class="tag accent">You can edit</span>` : ""}</li>`).join("")}</ul>
+          <h3>Ask for access</h3>
+          <form id="reqForm" class="stack">
+            <div><label for="reqEmail">Email of the user whose library you want</label><input id="reqEmail" type="email" placeholder="name@example.com"></div>
+            <div class="row"><button type="submit">Request access</button></div>
+          </form>
+          <ul class="lib-list">${outgoing}</ul>
+        </section>
+        <div class="stack">
+          <section class="card stack">
+            <h2>${esc(lib.name)}</h2>
+            <p class="small muted">${eff.effects.length} ${eff.effects.length === 1 ? "effect" : "effects"}. ${lib.is_platform ? "The original library." : (lib.mine ? "Only you can change this library." : "Shared with you. You can use it, but not change it.")}</p>
+            ${addForm}
+            ${groups || `<p class="muted">No effects yet.</p>`}
+          </section>
+          <section class="card stack">
+            <h2>Requests for your libraries</h2>
+            <ul class="lib-list">${incoming}</ul>
+            <h3>Who can use your libraries</h3>
+            <ul class="lib-list">${grants}</ul>
+          </section>
+        </div>
+      </div>`);
+
+    app.querySelectorAll("[data-lib]").forEach((btn) => btn.addEventListener("click", () => { libPick = btn.dataset.lib; viewLibraries(); }));
+    document.getElementById("reqForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const email = document.getElementById("reqEmail").value.trim();
+      try { await api("/libraries/request", { method: "POST", json: { email } }); toast("Request sent"); viewLibraries(); }
+      catch (err) { toast(err.message); }
+    });
+    if (eff.can_edit) {
+      document.getElementById("addFx").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const f = document.getElementById("fxFile").files[0];
+        const form = new FormData();
+        form.append("theme", document.getElementById("fxTheme").value.trim());
+        form.append("kind", document.getElementById("fxKind").value);
+        form.append("file", f);
+        try { await api(`/libraries/${encodeURIComponent(lib.id)}/effects`, { method: "POST", body: form }); toast("Added to the library"); viewLibraries(); }
+        catch (err) { toast(err.message); }
+      });
+      app.querySelectorAll("[data-fx-del]").forEach((btn) => btn.addEventListener("click", async () => {
+        if (!confirm("Remove this effect from the library?")) return;
+        try { await api(`/libraries/${encodeURIComponent(lib.id)}/effects/${encodeURIComponent(btn.dataset.fxDel)}`, { method: "DELETE" }); viewLibraries(); }
+        catch (err) { toast(err.message); }
+      }));
+    }
+    app.querySelectorAll("[data-grant]").forEach((btn) => btn.addEventListener("click", async () => {
+      try {
+        await api(`/libraries/${encodeURIComponent(btn.dataset.grant)}/access/${encodeURIComponent(btn.dataset.user)}`,
+          { method: "PUT", json: { grant: btn.dataset.on === "1" } });
+        viewLibraries();
+      } catch (err) { toast(err.message); }
+    }));
+  }
+
   // -- batches ---------------------------------------------------------------------------------
   async function viewBatches() {
     const token = routeId;  // a newer page has replaced this one if this changes
@@ -1339,8 +1462,10 @@
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("setup");
     stopPolling();
+    const isAdmin = !!(session.user && session.user.role === "admin");
     const [settings, providers, models, preflight, presets, library, logoRes, brandRes] = await Promise.all([
-      api("/settings"), api("/providers"), api("/models"), api("/preflight"), api("/providers/presets"), api("/effects"),
+      api("/settings"), api("/providers"), api("/models"), isAdmin ? api("/preflight") : Promise.resolve({ checks: [] }),
+      api("/providers/presets"), api("/effects"),
       api("/logo"), api("/branding"),
     ]);
     const branding = brandRes.branding;
@@ -1389,16 +1514,16 @@
         <td>${m.downloaded ? "" : `<button class="secondary sm" data-model="${esc(m.name)}">${icon("download")} Download</button>`}</td></tr>`).join("");
 
     setPage(`
-      <div class="page-head"><div><span class="eyebrow">Administration</span><h1>Setup</h1>
+      <div class="page-head"><div><span class="eyebrow">${isAdmin ? "Administration" : "Your account"}</span><h1>Setup</h1>
         <p>Health, defaults, AI providers, transcription, and YouTube access for this server.</p></div></div>
 
       <div class="split">
-        <section class="card"><div class="card-head"><div class="row"><div class="bubble ok">${icon("shieldCheck")}</div><div><h2>Health check</h2><div class="desc">What this server can and cannot do right now.</div></div></div></div>
-          <ul style="list-style:none;margin:0;padding:0">${checks}</ul></section>
+        ${isAdmin ? `        <section class="card"><div class="card-head"><div class="row"><div class="bubble ok">${icon("shieldCheck")}</div><div><h2>Health check</h2><div class="desc">What this server can and cannot do right now.</div></div></div></div>
+          <ul style="list-style:none;margin:0;padding:0">${checks}</ul></section>` : ""}
         <div class="stack">
           <section class="card"><div class="card-head"><div class="row"><div class="bubble">${icon("layers")}</div><div><h2>Effect library</h2><div class="desc">${library.themes.reduce((n, t) => n + t.count, 0)} files in ${library.themes.length} themes.</div></div></div>
-            <a class="btn secondary sm" href="#/library">Manage</a></div></section>
-          <section class="card" id="ytCookies"><div class="card-head"><div class="row"><div class="bubble warn">${icon("key")}</div><div><h2>YouTube cookies</h2><div class="desc">Only needed when YouTube asks the server to prove it is not a bot. Export cookies.txt while signed in to YouTube.</div></div></div></div>
+            <a class="btn secondary sm" href="${isAdmin ? "#/library" : "#/libraries"}">Manage</a></div></section>
+          <section class="card" id="ytCookies"><div class="card-head"><div class="row"><div class="bubble warn">${icon("key")}</div><div><h2>YouTube cookies</h2><div class="desc">Only needed when YouTube asks the server to prove it is not a bot. Export cookies.txt while signed in to YouTube. Everyone uses the file that was saved last.</div></div></div></div>
             <p id="ytStatus" class="small muted" style="margin-bottom:12px"></p>
             <div class="dropzone" id="dropYt" style="padding:20px">${icon("upload")}<div class="title" style="font-size:.92rem">Choose cookies.txt</div><div class="file" data-file-name></div><input id="ytFile" type="file" accept=".txt,text/plain"></div>
             <div class="row" style="margin-top:12px"><button id="ytUpload">Upload</button><button class="danger secondary" id="ytRemove">Remove</button></div>
@@ -1466,10 +1591,10 @@
       </form>
       </details>
 
-      <section class="card" style="margin-top:18px">
+      ${isAdmin ? `      <section class="card" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("stack")}</div><div><h2>Transcription models</h2><div class="desc">Whisper runs on this server. Model: <strong>${esc(settings.whisper_model)}</strong>.</div></div></div></div>
         <div class="table-wrap"><table><thead><tr><th>Model</th><th>Status</th><th></th><th></th></tr></thead><tbody>${modelRows}</tbody></table></div>
-      </section>
+      </section>` : ""}
 
       <section class="card stack" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("sparkle")}</div><div><h2>AI providers</h2><div class="desc">Tried in priority order (lowest first). If one fails or hits its limit, the next one is used. Each key is tested before it is saved.</div></div></div></div>
@@ -1709,6 +1834,7 @@
       if (hash === "#/new") return await viewNew();
       if (hash === "#/setup") return await viewSetup();
       if (hash === "#/library") return await viewLibrary();
+      if (hash === "#/libraries") return await viewLibraries();
       if (hash === "#/batches") return await viewBatches();
       if (hash.startsWith("#/batch/")) return await viewBatch(decodeURIComponent(hash.slice("#/batch/".length)));
       if (hash === "#/analytics") return await viewAnalytics();

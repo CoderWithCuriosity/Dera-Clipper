@@ -190,12 +190,22 @@ def test_storage_quota_blocks_uploads(auth_env, monkeypatch, sample_video):
 
     import clipper.pipeline as pipeline
     from clipper.api import create_app
+    from clipper.config import load_settings as load
+    from clipper.db import new_id, now_iso
+    from clipper.services import Services
 
-    monkeypatch.setenv("CLIPPER_USER_STORAGE_QUOTA_MB", "0")
+    monkeypatch.setenv("CLIPPER_USER_STORAGE_QUOTA_MB", "1")
     monkeypatch.setattr(pipeline, "build_transcription_chain",
                         lambda svc, user_id, mode: [("local", FakeEngine(duration=40.0))])
     with TestClient(create_app(load_settings())) as c:
         token = _register(c, "quota@example.com").json()["access_token"]
+        # Seed an existing project that is already over the 1 MB quota (0 would mean no limit).
+        svc = Services.create(load())
+        user_id = svc.db.one("SELECT id FROM users WHERE email = ?", ("quota@example.com",))["id"]
+        now = now_iso()
+        svc.db.run("INSERT INTO projects (id, user_id, title, source_type, source_location, file_size, "
+                   "mode, status, created_at, updated_at) VALUES (?, ?, 'old', 'upload', 'old.mp4', ?, "
+                   "'local', 'done', ?, ?)", (new_id(), user_id, 2 * 1048576, now, now))
         with open(sample_video, "rb") as fh:
             res = c.post("/api/projects", headers=_bearer(token), files={"file": ("s.mp4", fh, "video/mp4")})
         assert res.status_code == 413
