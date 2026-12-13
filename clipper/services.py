@@ -351,7 +351,10 @@ class JobQueue:
             "ORDER BY created_at LIMIT 100",
             (now_iso(),),
         )
+        allowed = settings.worker_job_types
         for cand in candidates:
+            if allowed and cand["type"] not in allowed:
+                continue  # this server does not take this kind of job (e.g. YouTube downloads)
             if per_user.get(cand["user_id"], 0) >= settings.max_running_jobs_per_user:
                 continue
             if cand["type"] in HEAVY_TYPES and not heavy_free:

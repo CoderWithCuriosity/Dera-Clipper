@@ -70,6 +70,7 @@ class Settings:
     worker_concurrency: int      # threads in the worker; at least heavy_jobs_max + light_jobs_max
     heavy_jobs_max: int          # transcribing and rendering at once (CPU and memory heavy)
     light_jobs_max: int          # planning and downloads at once (mostly waiting on the network)
+    worker_job_types: tuple      # job types this server takes; empty means all of them
     run_worker: bool
     require_auth: bool
     host: str
@@ -163,6 +164,7 @@ def load_settings() -> Settings:
         worker_concurrency=_int("WORKER_CONCURRENCY", heavy_jobs + light_jobs),
         heavy_jobs_max=heavy_jobs,
         light_jobs_max=light_jobs,
+        worker_job_types=tuple(t.strip() for t in (_get("WORKER_JOB_TYPES") or "").split(",") if t.strip()),
         run_worker=_bool("RUN_WORKER", True),
         require_auth=_bool("REQUIRE_AUTH", defaults["auth"]),
         host=_get("HOST", "127.0.0.1" if mode == "local" else "0.0.0.0"),
