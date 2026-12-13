@@ -83,7 +83,9 @@ def refresh(
 
     try:
         # A copy, so the real profile's lock file is untouched and two refreshes can run side by side.
-        shutil.copytree(profile_dir, profile_copy, symlinks=False)
+        # Chromium leaves Singleton* lock symlinks that point at a dead process; skip them.
+        shutil.copytree(profile_dir, profile_copy, symlinks=False,
+                        ignore=shutil.ignore_patterns("Singleton*", "lockfile"))
     except OSError as exc:
         raise RefreshError(f"The YouTube profile could not be copied: {exc}") from exc
 
