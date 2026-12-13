@@ -551,7 +551,6 @@
           <div class="file" data-file-name></div>
           <input id="combineFiles" type="file" multiple accept=".mp4,.mov,.webm,.mkv,video/*">
         </div>
-        <label class="check"><input id="combineRights" type="checkbox"> I own these videos or have permission to process them.</label>
         <div class="row"><button type="submit" id="combineBtn" class="secondary">${icon("plus")} Create combined project</button><span class="muted small" id="combineStatus"></span></div>
       </form>`);
     wireDropzone(document.getElementById("dropFile"));
@@ -561,7 +560,6 @@
       const files = Array.from(document.getElementById("combineFiles").files);
       const urls = document.getElementById("combineUrls").value.split("\n").map((u) => u.trim()).filter(Boolean);
       const status = document.getElementById("combineStatus");
-      if (!document.getElementById("combineRights").checked) { toast("Please confirm you have the rights to this content."); return; }
       if (files.length + urls.length < 2) { toast("Add at least two videos or links."); return; }
       const form = new FormData();
       files.forEach((f) => form.append("files", f));
