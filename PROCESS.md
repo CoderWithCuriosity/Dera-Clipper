@@ -601,9 +601,9 @@ sudo rm -f /tmp/clipper-copy.db
 
 It prints one line per table with the SQLite and PostgreSQL counts, and ends with `done`. Any `MISMATCH` line means the copy must not be used.
 
-### 16.6 Switching the live site to PostgreSQL (not done yet)
+### 16.6 Switching the live site to PostgreSQL
 
-This changes the running site, so do it in a quiet period. The SQLite file stays untouched, so you can roll back.
+The live site runs on PostgreSQL now (switched and checked on the date recorded in the commit log). The steps below are the ones used, for reference and for a repeat. The SQLite file stays on the server, so you can roll back.
 
 1. Stop the site: `sudo systemctl stop clipper clipper-worker`.
 2. Copy the SQLite file to a backup: `sudo cp /var/lib/clipper/clipper.db /var/lib/clipper/clipper.db.before-postgres`.
@@ -612,11 +612,11 @@ This changes the running site, so do it in a quiet period. The SQLite file stays
 5. Start the services: `sudo systemctl start clipper clipper-worker`, then check `curl -s http://127.0.0.1/api/health` returns `200`, sign in, and open a project.
 6. **Rollback:** remove the `CLIPPER_DATABASE_URL` line, restart both services, and the site is back on the SQLite file.
 
-Worker servers can be switched after the main server, using the URL in section 16.3.
+Worker servers were pointed at the same database after the main server, using the URL in section 16.3.
 
 ### 16.7 Known limits
 
-- A worker looks at the first 100 queued jobs. If many downloads are queued first, a worker can miss work behind them. Fix this before running many workers at once.
+- Fixed: a worker now filters queued jobs by its own job types in the database, so downloads queued first cannot hide other work (commit `4852ca0`).
 - Each server has its own heavy-job limit (`CLIPPER_HEAVY_JOBS`). Two workers run twice as many heavy jobs as one.
 - The Google login still expires (section 9.4). Only the main server can refresh it.
 - The worker servers' SSH access should be limited to your own IP, like the main server.

@@ -3,9 +3,11 @@ plans clips and renders them, checks the clip files exist, then deletes everythi
 
 Run it as the clipper user, from /opt/clipper, with the same settings the service uses:
     sudo -u clipper bash -c "cd /opt/clipper && /opt/clipper/.venv/bin/python -I scripts/e2e_pipeline_check.py"
-It writes to the database named in CLIPPER_DATABASE_URL, so use the scratch database for this test.
+It writes to the database named in CLIPPER_DATABASE_URL, creates its own test user, project and jobs, and
+deletes all of them at the end.
 Prints 'cleaned up; result: done' when the pipeline works.
 """
+import os, sys, time, subprocess
 from pathlib import Path
 sys.path.insert(0, "/opt/clipper")
 for line in open("/etc/clipper/clipper.env"):
