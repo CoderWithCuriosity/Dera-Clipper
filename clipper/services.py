@@ -408,3 +408,12 @@ class JobQueue:
         if job.get("project_id") and job["type"] != "render":
             self.svc.set_project(job["project_id"], status="failed", error=message,
                                  status_message="Something went wrong")
+            parent = self.svc.db.one("SELECT parent_id FROM projects WHERE id = ?", (job["project_id"],))
+            if parent and parent["parent_id"]:
+                # One video of a combined project failed: the project goes on with the others.
+                from .pipeline import check_combined
+
+                try:
+                    check_combined(self.svc, parent["parent_id"])
+                except Exception:  # never let the notice break the queue
+                    log.exception("Could not update combined project %s", parent["parent_id"])

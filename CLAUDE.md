@@ -1,6 +1,6 @@
 # AI Clipper: project progress
 
-Last updated: 2026-11-26
+Last updated: 2026-12-13
 
 ## What this is
 
@@ -173,6 +173,17 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - Presigned S3 URLs need SigV4 signing. Set in the S3 adapter.
 - With faster-whisper 1.2, PyAV 19 fails (`metadata_errors` error). PyAV 16.1 works. Pinned as `av>=11,<17`.
 - The first Whisper run downloads the model, which takes minutes. Allow for that when timing.
+
+## Combined projects: several videos into one set of clips (latest)
+
+- Create with `POST /api/projects/combined` (form: `urls` one per line, repeated `files`, `title`). Two to 10 videos (`MULTI_MAX_SOURCES`). The New page has a "Combine several videos" form.
+- The combined project is a parent with `source_type='multi'`. Each video is a hidden child project (`projects.parent_id`), so download and transcribe run unchanged. Children are hidden from `GET /api/projects`, and cannot be deleted directly.
+- When every child has finished (`check_combined` in `clipper/pipeline.py`, also called on child failure from `services._fail`), the working videos go onto one timeline: video k is shifted by `SOURCE_OFFSET` (10,000,000 s). The parent stores that combined transcript. A video that fails is left out and the project continues. None working means the parent fails.
+- Clip choice (`_plan_combined`): fewer than `MULTI_MIXED_FROM` (5) clips and two or more usable videos: the first clip is merged (best moment of each video, trimmed to an equal share with `trim_moment`), the rest are single moments. From 5 up: every clip joins moments from several videos, taken in turn (`assemble_combined`). Each video is planned on its own timeline.
+- `segments_json` of a combined clip is `[[start, end, source]]` in each video's own seconds. `clip_sources` reads the source; old two-value entries still work. Render cuts each moment from its own video (`render_mix(..., sources=[...])`). Captions and copy use the shared timeline.
+- Watermark covers are not applied to combined clips. Logos and intro/outro work as for single videos.
+- Retry on a failed combined project retries its failed videos. Delete removes the videos too.
+- Tests: `tests/test_combined.py` (9 tests, including real renders and one silent video that is left out).
 
 ## Working notes
 

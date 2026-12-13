@@ -272,6 +272,7 @@ class Database:
             ("clips", "texts_json", "TEXT"),                                # title and description history
             ("effects", "library_id", "TEXT NOT NULL DEFAULT 'platform'"),  # which library the effect belongs to
             ("projects", "library_id", "TEXT"),                             # library the project's theme comes from
+            ("projects", "parent_id", "TEXT"),                              # a source video of a combined project
         ]
         with self._conn() as conn:
             for table, column, decl in additions:

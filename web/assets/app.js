@@ -534,8 +534,52 @@
         ${youtubeNote}
         <label class="check"><input id="rights" type="checkbox"> I own this content or have permission to process it.</label>
         <div class="row"><button type="submit" id="createBtn">${icon("plus")} Create project</button><span class="muted small" id="newStatus"></span></div>
+      </form>
+      <form id="combineForm" class="card stack" style="max-width:820px">
+        <div>
+          <h2 style="margin:0">Combine several videos</h2>
+          <p class="field-hint">Each video is downloaded and transcribed. Clips are then chosen across all of them: with fewer than 5 clips, the first one joins the best moment of each video; with 5 or more, every clip joins moments from several videos. Up to 10 videos.</p>
+        </div>
+        <div>
+          <label for="combineUrls">Video links, one per line</label>
+          <textarea id="combineUrls" rows="3" placeholder="https://example.com/first.mp4&#10;https://example.com/second.mp4"></textarea>
+        </div>
+        <div class="dropzone" id="dropFiles">
+          ${icon("upload", "i-lg")}
+          <div class="title">Or drop several videos here, or click to choose them</div>
+          <div class="field-hint">MP4, MOV, WEBM or MKV</div>
+          <div class="file" data-file-name></div>
+          <input id="combineFiles" type="file" multiple accept=".mp4,.mov,.webm,.mkv,video/*">
+        </div>
+        <label class="check"><input id="combineRights" type="checkbox"> I own these videos or have permission to process them.</label>
+        <div class="row"><button type="submit" id="combineBtn" class="secondary">${icon("plus")} Create combined project</button><span class="muted small" id="combineStatus"></span></div>
       </form>`);
     wireDropzone(document.getElementById("dropFile"));
+    wireDropzone(document.getElementById("dropFiles"));
+    document.getElementById("combineForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const files = Array.from(document.getElementById("combineFiles").files);
+      const urls = document.getElementById("combineUrls").value.split("\n").map((u) => u.trim()).filter(Boolean);
+      const status = document.getElementById("combineStatus");
+      if (!document.getElementById("combineRights").checked) { toast("Please confirm you have the rights to this content."); return; }
+      if (files.length + urls.length < 2) { toast("Add at least two videos or links."); return; }
+      const form = new FormData();
+      files.forEach((f) => form.append("files", f));
+      form.append("urls", urls.join("\n"));
+      form.append("title", document.getElementById("title").value);
+      const btn = document.getElementById("combineBtn");
+      btn.disabled = true;
+      status.textContent = files.length ? "Uploading..." : "Starting...";
+      try {
+        const project = await api("/projects/combined", { method: "POST", body: form });
+        location.hash = "#/project/" + project.id;
+      } catch (err) {
+        status.textContent = "";
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
     document.getElementById("newForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const file = document.getElementById("file").files[0];
@@ -566,8 +610,13 @@
   // The progress card for a project: stage, message, bar and any error.
   function statusHtml(project) {
     const active = ACTIVE.includes(project.status);
+    const sourceLabel = { awaiting_settings: "ready", failed: "could not be used" };
+    const videos = project.sources && project.sources.length
+      ? `<ul class="small">${project.sources.map((src) => `<li>${esc(src.title || "Video")}: ${esc(sourceLabel[src.status] || src.status)}${src.error ? ` (${esc(src.error)})` : ""}</li>`).join("")}</ul>`
+      : "";
     return `${stepper(project.status)}
       <p class="small muted">${esc(project.status_message || "")}</p>
+      ${videos}
       ${progressBar(project.progress, active)}
       ${project.queue && !project.error ? `<div class="notice">${icon("refresh")}<span><strong>In line${project.queue.ahead ? `: ${project.queue.ahead} ${project.queue.ahead === 1 ? "video" : "videos"} ahead` : ""}.</strong> ${esc(project.queue.reason)}</span></div>` : ""}
       ${project.error ? `<div class="notice error">${icon("alert")}<span>${esc(project.error)}</span></div>` : ""}`;

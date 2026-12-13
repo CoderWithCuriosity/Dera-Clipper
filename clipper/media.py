@@ -316,13 +316,17 @@ class Ffmpeg:
         intro: Optional[Path] = None,
         outro: Optional[Path] = None,
         cover: Sequence[tuple[int, int, int, int]] = (),
+        sources: Optional[Sequence[Path]] = None,
     ) -> Path:
-        """Join several moments from one video into one clip, in the order given. Each moment
-        is cut and framed first, the parts are joined without re-encoding, and the joined clip
-        then gets captions and the logo. Captions must use the joined timeline (see
-        build_mix_captions_ass)."""
+        """Join several moments into one clip, in the order given. Each moment is cut and framed
+        first, the parts are joined without re-encoding, and the joined clip then gets captions and
+        the logo. Captions must use the joined timeline (see build_mix_captions_ass). `sources`, when
+        given, names the video for each moment (several videos in one clip); otherwise every moment
+        comes from `src`."""
         if not ranges:
             raise MediaError("There are no moments to join")
+        if sources is not None and len(sources) != len(ranges):
+            raise MediaError("Each moment needs its own video")
         width, height = frame_size(orientation, resolution)
         parts_dir = work_dir / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
@@ -350,8 +354,9 @@ class Ffmpeg:
             total += length
         for n, (start, end) in enumerate(ranges):
             duration = max(0.1, end - start)
+            origin = sources[n] if sources is not None else src
             parts.append(encode(f"part_{n:02d}.mp4",
-                                ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(src)],
+                                ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(origin)],
                                 duration, frame, has_audio))
             total += duration
         if outro is not None:

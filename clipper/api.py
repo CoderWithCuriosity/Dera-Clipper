@@ -35,7 +35,7 @@ from .copy import load_copies
 from .llm import PRESETS
 from .media import ORIENTATIONS, RESOLUTIONS, MediaError, thumb_key
 from .pipeline import handlers as pipeline_handlers
-from .planner import clip_parts
+from .planner import clip_parts, clip_sources
 from .transcription.cloud import TRANSCRIPTION_PRESETS
 from .security import (
     SecurityError, check_extension, check_upload_header, decrypt_secret, encrypt_secret, is_platform_link,
@@ -48,6 +48,7 @@ log = logging.getLogger("clipper.api")
 
 CAPTION_STYLES = ["classic", "bold", "boxed", "karaoke", "off"]
 ACTIVE_STATES = ("queued", "acquiring", "preparing_audio", "transcribing", "planning", "rendering")
+MULTI_MAX_SOURCES = 10  # videos in one combined project
 USER_SETTING_DEFAULTS = {
     "default_theme": "Funny",
     "default_clip_length": 45,
@@ -897,19 +898,9 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         return {"ok": ok, "message": message, "error": error}
 
     # -- projects ----------------------------------------------------------------
-    @app.post("/api/projects", status_code=201)
-    def create_project(
-        file: Optional[UploadFile] = File(None),
-        url: Optional[str] = Form(None),
-        title: Optional[str] = Form(None),
-        batch_id: Optional[str] = Form(None),
-        user: dict = user_dep,
-        s: Services = svc_dep,
-    ) -> dict:
-        if batch_id:
-            _owned(s, "batches", batch_id, user)
+    def _check_project_limits(s: Services, user: dict) -> None:
         today_count = s.db.one(
-            "SELECT COUNT(*) AS n FROM projects WHERE user_id = ? AND created_at >= ?",
+            "SELECT COUNT(*) AS n FROM projects WHERE user_id = ? AND created_at >= ? AND parent_id IS NULL",
             (user["id"], today()),
         )["n"]
         if settings.max_projects_per_user_per_day > 0 and today_count >= settings.max_projects_per_user_per_day:
@@ -918,11 +909,11 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
                             (user["id"],))["n"] or 0) / 1048576
         if settings.user_storage_quota_mb > 0 and used_mb >= settings.user_storage_quota_mb:
             raise HTTPException(413, "Your storage quota is full. Delete old projects to free space.")
-        if bool(file) == bool(url and url.strip()):
-            raise HTTPException(400, "Send either a file or a link, not both and not neither")
 
-        project_id = new_id()
-        now = now_iso()
+    def _stage_source(s: Services, user: dict, project_id: str, file: Optional[UploadFile],
+                      url: Optional[str]) -> tuple[str, str, Optional[str], Optional[int]]:
+        """Store an uploaded file or check a link for one project. Returns (source type, location,
+        storage key, file size)."""
         if file is not None:
             try:
                 ext = check_extension(file.filename or "")
@@ -951,29 +942,122 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             source_key = f"uploads/{project_id}/source{ext}"
             s.storage.put_file(source_key, staged)
             shutil.rmtree(work, ignore_errors=True)
-            source_type, location = "upload", safe_filename(file.filename or "video")
-            file_size = size
-        else:
-            if is_platform_link(url) and not platform_links_allowed(s):
-                raise HTTPException(400, "YouTube links are turned off on this server. Upload the video file instead.")
-            try:
-                validate_link(url or "")
-            except SecurityError as exc:
-                raise HTTPException(400, str(exc))
-            source_type, location, source_key, file_size = "link", url.strip(), None, None
+            return "upload", safe_filename(file.filename or "video"), source_key, size
+        if is_platform_link(url) and not platform_links_allowed(s):
+            raise HTTPException(400, "YouTube links are turned off on this server. Upload the video file instead.")
+        try:
+            validate_link(url or "")
+        except SecurityError as exc:
+            raise HTTPException(400, str(exc))
+        return "link", url.strip(), None, None
 
-        display = (title or "").strip() or (Path(location).stem if source_type == "upload" else location[:80])
+    def _transcription_mode(s: Services, user: dict) -> str:
         mode_row = s.db.one("SELECT value FROM settings WHERE user_id = ? AND key = 'transcription_mode'", (user["id"],))
-        transcription_mode = loads(mode_row["value"]) if mode_row else settings.default_transcription_engine
+        return loads(mode_row["value"]) if mode_row else settings.default_transcription_engine
+
+    @app.post("/api/projects", status_code=201)
+    def create_project(
+        file: Optional[UploadFile] = File(None),
+        url: Optional[str] = Form(None),
+        title: Optional[str] = Form(None),
+        batch_id: Optional[str] = Form(None),
+        user: dict = user_dep,
+        s: Services = svc_dep,
+    ) -> dict:
+        if batch_id:
+            _owned(s, "batches", batch_id, user)
+        _check_project_limits(s, user)
+        if bool(file) == bool(url and url.strip()):
+            raise HTTPException(400, "Send either a file or a link, not both and not neither")
+
+        project_id = new_id()
+        now = now_iso()
+        source_type, location, source_key, file_size = _stage_source(s, user, project_id, file, url)
+        display = (title or "").strip() or (Path(location).stem if source_type == "upload" else location[:80])
         s.db.run(
             "INSERT INTO projects (id, user_id, batch_id, title, source_type, source_location, source_key, file_size, "
             "mode, status, progress, status_message, transcription_mode, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 'Waiting to start', ?, ?, ?)",
             (project_id, user["id"], batch_id or None, display, source_type, location, source_key, file_size,
-             settings.mode, transcription_mode, now, now),
+             settings.mode, _transcription_mode(s, user), now, now),
         )
         s.queue.enqueue(user["id"], project_id, "download")
         return _project_view(s, s.db.one("SELECT * FROM projects WHERE id = ?", (project_id,)))
+
+    @app.post("/api/projects/combined", status_code=201)
+    def create_combined(
+        urls: Optional[str] = Form(None),
+        files: list[UploadFile] = File(default=[]),
+        title: Optional[str] = Form(None),
+        user: dict = user_dep,
+        s: Services = svc_dep,
+    ) -> dict:
+        """One project from several videos. Each link or file is downloaded and transcribed on its
+        own; then the moments are chosen across all of them."""
+        links = [line.strip() for line in (urls or "").splitlines() if line.strip()]
+        uploads = [f for f in files if f.filename]
+        count = len(links) + len(uploads)
+        if count < 2:
+            raise HTTPException(400, "Add at least two videos or links. For one video, use the single form.")
+        if count > MULTI_MAX_SOURCES:
+            raise HTTPException(400, f"A combined project can hold at most {MULTI_MAX_SOURCES} videos")
+        _check_project_limits(s, user)
+        # Check every link before anything is stored, so a bad link does not leave half a project.
+        for link in links:
+            if is_platform_link(link) and not platform_links_allowed(s):
+                raise HTTPException(400, "YouTube links are turned off on this server. Upload the video file instead.")
+            try:
+                validate_link(link)
+            except SecurityError as exc:
+                raise HTTPException(400, str(exc))
+
+        parent_id = new_id()
+        now = now_iso()
+        children: list[dict] = []
+        created: list[str] = []
+        try:
+            for file in uploads:
+                children.append(("file", file))
+            for link in links:
+                children.append(("link", link))
+            sources = []
+            total_bytes = 0
+            for kind, item in children:
+                child_id = new_id()
+                if kind == "file":
+                    source_type, location, source_key, size = _stage_source(s, user, child_id, item, None)
+                else:
+                    source_type, location, source_key, size = _stage_source(s, user, child_id, None, item)
+                total_bytes += size or 0
+                display = Path(location).stem if source_type == "upload" else location[:80]
+                s.db.run(
+                    "INSERT INTO projects (id, user_id, batch_id, parent_id, title, source_type, source_location, "
+                    "source_key, file_size, mode, status, progress, status_message, transcription_mode, "
+                    "created_at, updated_at) "
+                    "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 'Waiting to start', ?, ?, ?)",
+                    (child_id, user["id"], parent_id, display, source_type, location, source_key, size,
+                     settings.mode, _transcription_mode(s, user), now, now),
+                )
+                created.append(child_id)
+                sources.append({"id": child_id, "ok": None, "duration": None})
+            s.db.run(
+                "INSERT INTO projects (id, user_id, batch_id, title, source_type, source_location, source_key, "
+                "file_size, mode, status, progress, status_message, transcription_mode, extras_json, "
+                "created_at, updated_at) "
+                "VALUES (?, ?, NULL, ?, 'multi', ?, NULL, ?, ?, 'transcribing', 0, ?, ?, ?, ?, ?)",
+                (parent_id, user["id"], (title or "").strip() or f"Combined: {count} videos",
+                 f"{count} videos", total_bytes or None, settings.mode,
+                 f"Working on {count} videos", _transcription_mode(s, user),
+                 dumps({"sources": sources}), now, now),
+            )
+        except HTTPException:
+            for child_id in created:
+                shutil.rmtree(settings.work_dir / child_id, ignore_errors=True)
+                s.storage.delete_prefix(f"uploads/{child_id}")
+            raise
+        for child_id in created:
+            s.queue.enqueue(user["id"], child_id, "download")
+        return _project_view(s, s.db.one("SELECT * FROM projects WHERE id = ?", (parent_id,)))
 
     @app.get("/api/queue")
     def queue_status(user: dict = user_dep, s: Services = svc_dep) -> dict:
@@ -981,7 +1065,8 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
 
     @app.get("/api/projects")
     def list_projects(user: dict = user_dep, s: Services = svc_dep) -> dict:
-        rows = s.db.all("SELECT * FROM projects WHERE user_id = ? ORDER BY created_at DESC", (user["id"],))
+        rows = s.db.all("SELECT * FROM projects WHERE user_id = ? AND parent_id IS NULL ORDER BY created_at DESC",
+                        (user["id"],))
         return {"projects": [_project_view(s, r, with_clips=False) for r in rows]}
 
     @app.get("/api/projects/{project_id}")
@@ -991,8 +1076,22 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
     @app.delete("/api/projects/{project_id}")
     def delete_project(project_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
         row = _owned(s, "projects", project_id, user)
+        if row.get("parent_id"):
+            raise HTTPException(404, "This video is part of a combined project. Delete the combined project instead.")
         if row["status"] in ACTIVE_STATES:
             raise HTTPException(409, "Wait until the project finishes before deleting it")
+        children = s.db.all("SELECT * FROM projects WHERE parent_id = ?", (project_id,))
+        if any(c["status"] in ACTIVE_STATES for c in children):
+            raise HTTPException(409, "Wait until every video in this project finishes before deleting it")
+        for child in children:
+            s.db.run_many([
+                ("DELETE FROM clips WHERE project_id = ?", (child["id"],)),
+                ("DELETE FROM transcripts WHERE project_id = ?", (child["id"],)),
+                ("DELETE FROM jobs WHERE project_id = ?", (child["id"],)),
+                ("DELETE FROM projects WHERE id = ?", (child["id"],)),
+            ])
+            s.storage.delete_prefix(f"uploads/{child['id']}")
+            shutil.rmtree(settings.work_dir / child["id"], ignore_errors=True)
         s.db.run_many([
             ("DELETE FROM clips WHERE project_id = ?", (project_id,)),
             ("DELETE FROM transcripts WHERE project_id = ?", (project_id,)),
@@ -1032,6 +1131,14 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         row = _owned(s, "projects", project_id, user)
         if row["status"] != "failed":
             raise HTTPException(409, "Only failed projects can be retried")
+        if row["source_type"] == "multi":
+            failed = s.db.all("SELECT id FROM projects WHERE parent_id = ? AND status = 'failed'", (project_id,))
+            for child in failed:
+                s.set_project(child["id"], status="queued", error=None, status_message="Retrying")
+                s.queue.enqueue(user["id"], child["id"], "download")
+            s.set_project(project_id, status="transcribing", error=None,
+                          status_message=f"Retrying {len(failed)} video{'s' if len(failed) != 1 else ''}")
+            return _project_view(s, s.db.one("SELECT * FROM projects WHERE id = ?", (project_id,)))
         last = s.db.one(
             "SELECT type, payload_json FROM jobs WHERE project_id = ? AND status = 'failed' "
             "ORDER BY updated_at DESC LIMIT 1", (project_id,),
@@ -1882,6 +1989,7 @@ def _clip_rows(svc: Services, project_id: str) -> list[dict]:
             "length": round(sum(b - a for a, b in parts), 2),
             "moments": len(parts),
             "segments": [[round(a, 2), round(b, 2)] for a, b in parts],
+            "sources": clip_sources(r["start_sec"], r.get("segments_json")),  # which video each moment came from
             "score": r["score"], "reason": r["reason"], "status": r["status"], "error": r["error"],
             "provider_used": r["provider_used"], "settings": loads(r["settings_json"], {}),
             "effects": loads(r["effects_json"], []), "views": r["views"], "likes": r["likes"],
@@ -1930,6 +2038,12 @@ def _project_view(svc: Services, row: dict, with_clips: bool = True) -> dict:
         # Where this project waits in line, when its next step is queued behind other work.
         "queue": queue_info(svc, row["id"]) if row["status"] in ACTIVE_STATES else None,
     }
+    if row["source_type"] == "multi":
+        view["sources"] = [
+            {"id": c["id"], "title": c["title"], "status": c["status"], "error": c["error"]}
+            for c in svc.db.all("SELECT id, title, status, error FROM projects WHERE parent_id = ? ORDER BY created_at",
+                                (row["id"],))
+        ]
     if with_clips:
         view["clips"] = _clip_rows(svc, row["id"])
     return view

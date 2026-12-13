@@ -13,7 +13,10 @@ import httpx
 
 from .db import dumps, loads, new_id, now_iso
 from .media import MediaError, cover_boxes, frame_size, thumb_key
-from .planner import HEURISTIC, clip_parts, draw_sizes, group_highlights, plan_moments
+from .planner import (
+    HEURISTIC, MULTI_MIXED_FROM, SOURCE_OFFSET, Moment, assemble_combined, clip_parts, clip_sources, draw_sizes,
+    group_highlights, plan_moments, source_of, trim_moment,
+)
 from .security import SecurityError, check_upload_header, is_platform_link, validate_link
 from .services import Services, platform_links_allowed
 from .transcription import Transcript, TranscriptionError
@@ -190,6 +193,8 @@ def handle_transcribe(svc: Services, job: dict) -> None:
     p = _project(svc, pid)
     if _load_transcript(svc, pid) is not None:
         svc.set_project(pid, status="awaiting_settings", status_message="Transcript ready. Choose a theme and clip settings.")
+        if p.get("parent_id"):
+            check_combined(svc, p["parent_id"])
         return
 
     ff = svc.require_ffmpeg()
@@ -235,7 +240,86 @@ def handle_transcribe(svc: Services, job: dict) -> None:
         status_message="Transcript ready. Choose a theme and clip settings.",
     )
     audio.unlink(missing_ok=True)  # the extracted audio is temporary
+    if p.get("parent_id"):
+        check_combined(svc, p["parent_id"])
+        return
     _apply_batch_settings(svc, pid)
+
+
+def _source_list(project: dict) -> list[dict]:
+    """The videos of a combined project, in the order they were added. Each one's number is its
+    place in this list; that number is how its moments are placed on the shared timeline."""
+    return (loads(project.get("extras_json"), None) or {}).get("sources") or []
+
+
+def check_combined(svc: Services, parent_id: str) -> None:
+    """Called whenever one video of a combined project finishes or fails. When every video has
+    finished, the videos that worked are put on one timeline and the project waits for settings."""
+    parent = svc.db.one("SELECT * FROM projects WHERE id = ?", (parent_id,))
+    if parent is None or parent["source_type"] != "multi":
+        return
+    sources = _source_list(parent)
+    children = {c["id"]: c for c in svc.db.all("SELECT * FROM projects WHERE parent_id = ?", (parent_id,))}
+    finished = ("awaiting_settings", "failed")
+    waiting = [s_ for s_ in sources if children.get(s_["id"], {}).get("status") not in finished]
+    if waiting:
+        if parent["status"] == "transcribing":
+            done = len(sources) - len(waiting)
+            svc.set_project(parent_id, status_message=f"{done} of {len(sources)} videos are ready")
+        return
+    # Only one call may combine: the first one moves the project out of 'transcribing'.
+    if svc.db.run("UPDATE projects SET status = 'combining' WHERE id = ? AND status = 'transcribing'",
+                  (parent_id,)) == 0:
+        return
+    try:
+        segments: list[dict] = []
+        words: list[dict] = []
+        engine = None
+        errors: list[str] = []
+        total = 0.0
+        for k, src in enumerate(sources):
+            child = children.get(src["id"], {})
+            row = svc.db.one("SELECT * FROM transcripts WHERE project_id = ?", (src["id"],))
+            ok = child.get("status") == "awaiting_settings" and row is not None
+            src["ok"] = ok
+            src["duration"] = child.get("duration") if ok else None
+            src["title"] = child.get("title")
+            if not ok:
+                errors.append(f"{child.get('title') or 'A video'}: {child.get('error') or 'it could not be used'}")
+                continue
+            offset = k * SOURCE_OFFSET
+            engine = engine or row["engine"]
+            for seg in loads(row["segments_json"], []):
+                segments.append({**seg, "start": seg["start"] + offset, "end": seg["end"] + offset})
+            for word in loads(row["words_json"], None) or []:
+                words.append({**word, "start": word["start"] + offset, "end": word["end"] + offset})
+            total += float(child.get("duration") or 0)
+        extras = loads(parent.get("extras_json"), None) or {}
+        extras["sources"] = sources
+        if not any(src["ok"] for src in sources):
+            svc.db.run("UPDATE projects SET extras_json = ?, updated_at = ? WHERE id = ?",
+                       (dumps(extras), now_iso(), parent_id))
+            svc.set_project(parent_id, status="failed", error="None of the videos could be used. " + " ".join(errors),
+                            status_message="Something went wrong")
+            return
+        svc.db.run("DELETE FROM transcripts WHERE project_id = ?", (parent_id,))
+        svc.db.run(
+            "INSERT INTO transcripts (project_id, segments_json, words_json, engine, language, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (parent_id, dumps(segments), dumps(words) if words else None, engine, None, now_iso()),
+        )
+        usable = sum(1 for src in sources if src["ok"])
+        note = f" {len(errors)} could not be used and are left out." if errors else ""
+        svc.db.run("UPDATE projects SET extras_json = ?, updated_at = ? WHERE id = ?",
+                   (dumps(extras), now_iso(), parent_id))
+        svc.set_project(
+            parent_id, status="awaiting_settings", progress=1.0, duration=round(total, 2),
+            transcription_engine=engine, error=None,
+            status_message=f"{usable} videos ready.{note} Choose a theme and clip settings.",
+        )
+    except Exception as exc:
+        log.exception("Combining project %s failed", parent_id)
+        svc.set_project(parent_id, status="failed", error=str(exc)[:1000], status_message="Something went wrong")
 
 
 def _apply_batch_settings(svc: Services, project_id: str) -> None:
@@ -274,6 +358,8 @@ def handle_plan(svc: Services, job: dict) -> None:
     # Mixed highlights: each clip joins several moments, so the planner finds per_clip times as
     # many moments, each one a share of the requested clip length. Single clips use the plain path.
     # Each mixed clip gets a random number of moments between the fewest and the most chosen.
+    if p.get("source_type") == "multi":
+        return _plan_combined(svc, job, p, transcript, providers, usage, failure)
     most = max(1, int(p.get("moments_per_clip") or 1))
     fewest = min(most, max(1, int(p.get("moments_min") or 1)))
     mixed = most > 1
@@ -352,6 +438,101 @@ def handle_plan(svc: Services, job: dict) -> None:
         svc.queue.enqueue(job["user_id"], pid, "render", {"clip_id": clip_id})
 
 
+def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, providers, usage, failure) -> None:
+    """Choose moments from every video of a combined project and make the clips.
+
+    Fewer than MULTI_MIXED_FROM clips: the first clip joins the best moment of each video (each
+    trimmed to an equal share of the clip length) and the others are single moments.
+    From MULTI_MIXED_FROM clips up: every clip joins several moments, taken in turn from the videos."""
+    pid = p["id"]
+    sources = _source_list(p)
+    usable = [k for k, src in enumerate(sources) if src.get("ok")]
+    count = len(usable)
+    clip_count = int(p["clip_count"])
+    clip_length = float(p["clip_length"])
+    merged = count >= 2 and clip_count < MULTI_MIXED_FROM
+    if count < 2:
+        # Only one video worked: plain clips of the requested length, one moment each.
+        sizes = [1] * clip_count
+        moment_length, wanted = clip_length, clip_count
+    elif merged:
+        sizes = [count] + [1] * (clip_count - 1)
+        moment_length, wanted = clip_length, clip_count
+    else:
+        most = max(2, int(p.get("moments_per_clip") or 2))
+        fewest = min(most, max(2, int(p.get("moments_min") or 2)))
+        sizes = draw_sizes(fewest, most, clip_count)
+        moment_length = clip_length / ((fewest + most) / 2)
+        wanted = -(-sum(sizes) // max(1, count)) + 1
+
+    # Each video is planned on its own timeline, so the model reads its own times.
+    pools: list[list[Moment]] = []
+    used = HEURISTIC  # the provider that answered for the first video that had one
+    segments_by_source: dict[int, list[dict]] = {}
+    for k in usable:
+        offset = k * SOURCE_OFFSET
+        local = [{**seg, "start": seg["start"] - offset, "end": seg["end"] - offset}
+                 for seg in transcript.segments if source_of(seg["start"]) == k]
+        segments_by_source[k] = local
+        found, name = plan_moments(
+            local, float(sources[k].get("duration") or 0), p["theme"], moment_length, wanted,
+            providers, effects_catalog=[], on_usage=usage, on_failure=failure,
+        )
+        if used == HEURISTIC:
+            used = name
+        for m in found:
+            m.source = k
+        pools.append(found)
+
+    clips = assemble_combined(pools, sizes)
+    if not clips:
+        raise MediaError("No clip moments could be found in these videos")
+    if merged and clips[0]:
+        share = clip_length / len(clips[0])
+        for m in clips[0]:
+            m.start, m.end = trim_moment(m, segments_by_source[m.source], share)
+
+    from .copy import clip_transcript, write_copy
+
+    svc.db.run("DELETE FROM clips WHERE project_id = ?", (pid,))
+    extras = loads(p.get("extras_json"), None) or {}
+    settings_snapshot = dumps({
+        "captions_style": p["captions_style"], "orientation": p["orientation"],
+        "resolution": p["resolution"], "mirror": bool(p["mirror"]),
+        "logo": loads(p.get("logo_json"), None),
+        "bumpers": {"intro": bool(extras.get("intro")), "outro": bool(extras.get("outro"))},
+    })
+    now = now_iso()
+    clip_ids: list[str] = []
+    statements = []
+    for idx, group in enumerate(clips, start=1):
+        clip_id = new_id()
+        clip_ids.append(clip_id)
+        # Stored as [start, end, source] in each video's own seconds. Captions and copy use the shared timeline.
+        segments_json = dumps([[m.start, m.end, m.source] for m in group])
+        shared = [(m.source * SOURCE_OFFSET + m.start, m.source * SOURCE_OFFSET + m.end) for m in group]
+        length = round(sum(b - a for a, b in shared), 2)
+        score = sum(m.score for m in group) / len(group)
+        reason = group[0].reason if len(group) == 1 else " · ".join(m.reason for m in group if m.reason)[:1000]
+        copy = write_copy(clip_transcript(transcript.segments, shared), providers, 0,
+                          on_usage=usage, on_failure=failure)
+        texts_json = dumps({"versions": [copy], "active": 0})
+        statements.append((
+            "INSERT INTO clips (id, project_id, idx, start_sec, end_sec, score, reason, status, provider_used, "
+            "settings_json, effects_json, segments_json, texts_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)",
+            (clip_id, pid, idx, 0.0, length, round(score, 3), reason, used, settings_snapshot, dumps([]),
+             segments_json, texts_json, now, now),
+        ))
+    svc.db.run_many(statements)
+    message = f"Rendering {len(clip_ids)} clips from {count} videos"
+    if len(clip_ids) < clip_count:
+        message += f" (only {len(clip_ids)} of {clip_count} could be built from the moments found)"
+    svc.set_project(pid, status="rendering", provider_used=used, progress=0.0, status_message=message)
+    for clip_id in clip_ids:
+        svc.queue.enqueue(job["user_id"], pid, "render", {"clip_id": clip_id})
+
+
 def _effects_catalog(svc: Services, project: dict) -> list[dict]:
     """Effects available for the project's theme. Filled in by the effect library."""
     if not project.get("effects_enabled", 1):
@@ -377,6 +558,7 @@ def handle_render(svc: Services, job: dict) -> None:
         resolution = opts.get("resolution", "1080p")
         width, height = frame_size(orientation, resolution)
         parts = clip_parts(clip["start_sec"], clip["end_sec"], clip.get("segments_json"))
+        multi = p.get("source_type") == "multi"
         transcript = _load_transcript(svc, pid)
         # An intro or outro is joined on, so such a clip takes the joined path too.
         bumpers = opts.get("bumpers") or {}
@@ -385,22 +567,37 @@ def handle_render(svc: Services, job: dict) -> None:
         lead = ff.probe(intro)["duration"] if intro is not None else 0.0
         style = opts.get("captions_style", "classic")
         captions = None
+        if multi:
+            # Each moment is cut from its own video; captions sit on the shared timeline.
+            sources = clip_sources(clip["start_sec"], clip.get("segments_json"))
+            shared = [(k * SOURCE_OFFSET + a, k * SOURCE_OFFSET + b) for (a, b), k in zip(parts, sources)]
+            origins = [_source_path(svc, p, k) for k in sources]
+            has_audio = True  # every video in a combined project was checked for audio
+            cover = ()  # watermark covers belong to a single video, so they are not used here
+        else:
+            local = svc.storage.local_path(p["source_key"])
+            info = ff.probe(local)
+            has_audio = info["has_audio"]
+            shared = parts
         if style != "off" and transcript is not None:
             from .media import build_mix_captions_ass
 
-            captions = build_mix_captions_ass(transcript.segments, transcript.words, parts, width, height, style,
+            captions = build_mix_captions_ass(transcript.segments, transcript.words, shared, width, height, style,
                                               lead=lead)
-        local = svc.storage.local_path(p["source_key"])
-        info = ff.probe(local)
-        has_audio = info["has_audio"]
         logo = _resolve_logo(svc, p["user_id"], opts.get("logo"), project_id=pid, clip_id=clip_id)
-        # Watermark covers are read from the project when a clip is rendered, so the latest
-        # areas apply to every clip made or regenerated after they were saved.
-        covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
-                             info["width"], info["height"])
         out = work / "clip.mp4"
         work.mkdir(parents=True, exist_ok=True)
-        if len(parts) > 1 or intro is not None or outro is not None:
+        if multi:
+            ff.render_mix(
+                origins[0], out, parts, work_dir=work, orientation=orientation, resolution=resolution,
+                mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio, logo=logo,
+                intro=intro, outro=outro, cover=cover, sources=origins,
+            )
+        elif len(parts) > 1 or intro is not None or outro is not None:
+            # Watermark covers are read from the project when a clip is rendered, so the latest
+            # areas apply to every clip made or regenerated after they were saved.
+            covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
+                                 info["width"], info["height"])
             ff.render_mix(
                 local, out, parts, work_dir=work, orientation=orientation, resolution=resolution,
                 mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio, logo=logo,
@@ -409,6 +606,8 @@ def handle_render(svc: Services, job: dict) -> None:
         else:
             from .media import Effect
 
+            covers = cover_boxes((loads(p.get("extras_json"), None) or {}).get("covers") or [],
+                                 info["width"], info["height"])
             effects = [
                 Effect(path=path, kind=e["kind"], at=float(e["at"]), duration=float(e.get("duration", 0)))
                 for e, path in _resolve_effects(svc, pid, loads(clip["effects_json"], []), p["theme"],
@@ -438,6 +637,17 @@ def handle_render(svc: Services, job: dict) -> None:
     finally:
         shutil.rmtree(work, ignore_errors=True)
         _update_project_progress(svc, pid)
+
+
+def _source_path(svc: Services, project: dict, number: int):
+    """Local copy of video number `number` of a combined project."""
+    sources = _source_list(project)
+    if number >= len(sources):
+        raise MediaError("A moment points at a video that is not in this project")
+    child = _project(svc, sources[number]["id"])
+    if not child.get("source_key"):
+        raise MediaError("A video of this project is missing")
+    return svc.storage.local_path(child["source_key"])
 
 
 def _resolve_bumper(svc: Services, user_id: str, kind: str):

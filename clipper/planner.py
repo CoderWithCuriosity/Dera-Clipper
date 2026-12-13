@@ -15,6 +15,11 @@ log = logging.getLogger("clipper.planner")
 
 HEURISTIC = "heuristic"
 SECTION_CHARS = 9000
+# Combined projects put each video's transcript on one shared timeline, this many seconds apart.
+SOURCE_OFFSET = 10_000_000.0
+# From this many clips up, a combined project makes mixed clips that draw from every video.
+# Below it, one merged clip joins the best moment of each video and the other clips are single moments.
+MULTI_MIXED_FROM = 5
 
 
 @dataclass
@@ -24,6 +29,7 @@ class Moment:
     score: float
     reason: str
     effects: list[dict] = field(default_factory=list)  # {effect_id, at, kind}
+    source: int = 0  # which video of a combined project the moment comes from
 
 
 SYSTEM_PROMPT = """You are a video editor who picks short, engaging clips from a transcript.
@@ -219,11 +225,63 @@ def group_highlights(moments: list[Moment], sizes: list[int]) -> list[list[Momen
 
 
 def clip_parts(start: float, end: float, segments_json: Optional[str]) -> list[tuple[float, float]]:
-    """The moments a clip is made of. A normal clip has one moment: its start and end."""
+    """The moments a clip is made of. A normal clip has one moment: its start and end.
+    Entries may carry a third value (the source number of a combined project); it is ignored here."""
     parts = loads(segments_json, None)
     if not parts:
         return [(float(start), float(end))]
-    return [(float(a), float(b)) for a, b in parts]
+    return [(float(p[0]), float(p[1])) for p in parts]
+
+
+def clip_sources(start: float, segments_json: Optional[str]) -> list[int]:
+    """The source number for each moment of a clip. Single-video clips are all source 0."""
+    parts = loads(segments_json, None)
+    if not parts:
+        return [0]
+    return [int(p[2]) if len(p) > 2 else 0 for p in parts]
+
+
+def source_of(seconds: float) -> int:
+    """The source a time on the shared timeline belongs to."""
+    return int(seconds // SOURCE_OFFSET)
+
+
+def assemble_combined(pools: list[list[Moment]], sizes: list[int]) -> list[list[Moment]]:
+    """Build one clip per entry of sizes. Each clip takes its moments from the videos in turn, so a
+    clip with as many moments as there are videos takes one from each. The best moments of a video
+    are used first, and no moment is used twice. Clips are returned with moments in video order."""
+    if any(size < 1 for size in sizes):
+        raise ValueError("Every clip needs at least one moment")
+    queues = [sorted(pool, key=lambda m: m.score, reverse=True) for pool in pools]
+    count = len(queues)
+    clips: list[list[Moment]] = []
+    if count == 0:
+        return clips
+    for i, size in enumerate(sizes):
+        chosen: list[Moment] = []
+        turn, empty_in_a_row = i % count, 0
+        while len(chosen) < size and empty_in_a_row < count:
+            queue = queues[turn % count]
+            if queue:
+                chosen.append(queue.pop(0))
+                empty_in_a_row = 0
+            else:
+                empty_in_a_row += 1
+            turn += 1
+        if chosen:
+            clips.append(sorted(chosen, key=lambda m: (m.source, m.start)))
+    return clips
+
+
+def trim_moment(moment: Moment, segments: list[dict], target: float) -> tuple[float, float]:
+    """Shorten a moment to about target seconds, ending on a segment boundary, so the words are not cut."""
+    if moment.end - moment.start <= target:
+        return moment.start, moment.end
+    for seg in segments:
+        if seg["start"] >= moment.start - 1e-6 and seg["end"] <= moment.end + 1e-6 \
+                and seg["end"] >= moment.start + target:
+            return moment.start, seg["end"]
+    return moment.start, moment.end
 
 
 def plan_moments(
