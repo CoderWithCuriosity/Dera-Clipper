@@ -137,15 +137,33 @@
     return true;
   }
 
+  // The button that was just pressed. A request started by that press locks it until the request ends,
+  // so it cannot be pressed twice. The mark is cleared straight after the click, so polling is not affected.
+  let pressedButton = null;
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+    if (!btn || btn.disabled) return;
+    pressedButton = btn;
+    setTimeout(() => { pressedButton = null; }, 0);
+  }, true);
+
   async function api(path, options, retried) {
     const opts = Object.assign({ method: "GET", headers: {} }, options || {});
+    const owner = pressedButton;
+    pressedButton = null;
+    if (owner) { owner.disabled = true; owner.classList.add("is-busy"); }
     opts.credentials = "same-origin";
     if (session.token) opts.headers.Authorization = "Bearer " + session.token;
     if (opts.json !== undefined) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(opts.json);
     }
-    const res = await fetch("/api" + path, opts);
+    let res;
+    try {
+      res = await fetch("/api" + path, opts);
+    } finally {
+      if (owner) { owner.disabled = false; owner.classList.remove("is-busy"); }
+    }
     let data = null;
     try { data = await res.json(); } catch (_) { data = null; }
     if (res.status === 401 && session.adminView && !path.startsWith("/auth/")) {
@@ -750,7 +768,7 @@
           ${logoBlock("g", logoCfg, logoRes.logo, "#orientation")}
           ${bumperChecks("g", extrasCfg, brandRes.branding)}
           <div class="row">
-            <button type="submit">${icon("sparkle")} ${project.clips && project.clips.length ? "Regenerate clips" : "Generate clips"}</button>
+            <button type="submit" ${active ? "disabled" : ""}>${icon("sparkle")} ${project.clips && project.clips.length ? "Regenerate clips" : "Generate clips"}</button>
             <span class="small muted">The first available language model picks the moments. Without one, speech density picks them.</span>
           </div>
         </form></details>` : "";
@@ -780,7 +798,7 @@
             ${videoLogo ? `<button type="button" class="secondary" id="videoLogoRemove">Use my default logo</button>` : ""}
           </div>
           <p class="field-hint">Changing a logo does not plan the clips again. Use the button below to make the finished clips again with the logo you chose.</p>
-          <div><button type="button" id="videoRerender" ${canRerender ? "" : "disabled"}>${icon("refresh")} Make all clips again with this logo</button></div>
+          <div><button type="button" id="videoRerender" ${canRerender && !active ? "" : "disabled"}>${icon("refresh")} Make all clips again with this logo</button></div>
         </section>`;
 
       const clips = (project.clips || []).map((c) => `
@@ -799,7 +817,7 @@
               <p class="small">${esc(c.description || "")}</p>
               <details class="fold"><summary>Title and description · ${(c.copies || []).length} saved ${(c.copies || []).length === 1 ? "version" : "versions"}</summary>
                 <div class="copy-tools">
-                  <div><button class="secondary sm" data-copy-regen="${esc(c.id)}">${icon("refresh")} Write a new one</button>
+                  <div><button class="secondary sm" data-copy-regen="${esc(c.id)}" ${active ? "disabled" : ""}>${icon("refresh")} Write a new one</button>
                     <span class="small muted">Earlier versions are kept.</span></div>
                   <ol class="copy-history">${(c.copies || []).map((v, i) => `
                     <li class="${i === c.active_copy ? "on" : ""}"><div><strong>${esc(v.title)}</strong>
@@ -847,7 +865,7 @@
                   <button type="button" class="secondary sm" data-thumb-more="${esc(c.id)}">${icon("sparkle")} More thumbnail options</button></div>
                   <div class="thumb-grid" id="thumbopts_${esc(c.id)}"></div>
                 </div></div>` : ""}
-              <div><button class="sm" data-regen="${esc(c.id)}">${icon("refresh")} Apply to this clip</button></div>
+              <div><button class="sm" data-regen="${esc(c.id)}" ${active ? "disabled" : ""}>${icon("refresh")} Apply to this clip</button></div>
             </div></details>` : ""}
           </div>
         </article>`).join("");
