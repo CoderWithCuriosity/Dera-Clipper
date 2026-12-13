@@ -13,6 +13,8 @@ from .config import Settings
 
 log = logging.getLogger("clipper.storage")
 PRESIGN_SECONDS = 3600
+# Cached copies older than this are deleted before a new download (keeps small disks from filling).
+CACHE_MAX_AGE_SECONDS = 6 * 3600
 
 
 class S3Storage:
@@ -71,6 +73,7 @@ class S3Storage:
         local = self.cache.joinpath(*[p for p in key.split("/") if p not in ("", ".", "..")])
         if local.exists():
             return local
+        self.prune_cache(CACHE_MAX_AGE_SECONDS)
         local.parent.mkdir(parents=True, exist_ok=True)
         tmp = local.with_suffix(local.suffix + ".part")
         try:
@@ -80,6 +83,25 @@ class S3Storage:
             raise FileNotFoundError(key) from exc
         tmp.replace(local)
         return local
+
+    def prune_cache(self, max_age_seconds: float) -> None:
+        """Delete cached S3 copies that were written long ago. Each is downloaded again if needed.
+        Without this the cache grows until the disk is full (worker disks are small)."""
+        import time
+
+        cutoff = time.time() - max_age_seconds
+        for path in self.cache.rglob("*"):
+            try:
+                if path.is_file() and path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
+        for folder in sorted(self.cache.rglob("*"), reverse=True):
+            if folder.is_dir():
+                try:
+                    folder.rmdir()  # only removes empty folders
+                except OSError:
+                    pass
 
     def delete(self, key: str) -> None:
         self.client.delete_object(Bucket=self.bucket, Key=self._key(key))
