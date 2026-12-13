@@ -339,7 +339,8 @@ def plan_moments(
 
     normalised = []
     for m in candidates:
-        fixed = normalise_moment(m, clip_length, duration, starts, ends, flexible=highlights)
+        # Every clip is exactly clip_length long (the AI chooses where it starts, not how long it is).
+        fixed = normalise_moment(m, clip_length, duration, starts, ends, flexible=False)
         if fixed:
             normalised.append(fixed)
     normalised.sort(key=lambda m: m["score"], reverse=True)

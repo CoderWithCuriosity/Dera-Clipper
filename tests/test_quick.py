@@ -40,3 +40,14 @@ def test_common_title_is_what_the_videos_share():
     assert common_title(["Arsenal vs Chelsea highlight", "Arsenal goals show"]) == "Arsenal"
     assert common_title(["Alpha clip", "Beta clip"]) == ""  # nothing shared
     assert common_title(["Only one"]) == ""
+
+
+def test_quick_clips_are_exactly_the_set_length_whatever_the_model_picked():
+    from clipper.planner import normalise_moment
+
+    starts = [float(i) for i in range(0, 600)]
+    ends = [float(i) for i in range(1, 601)]
+    short = normalise_moment({"start": 100.0, "end": 104.0}, 179.0, 600.0, starts, ends, flexible=False)
+    assert short["end"] - short["start"] == 179.0
+    long = normalise_moment({"start": 100.0, "end": 400.0}, 179.0, 600.0, starts, ends, flexible=False)
+    assert long["end"] - long["start"] == 179.0
