@@ -18,6 +18,7 @@
   }
 
   const ICONS = {
+    layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     upload: '<path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -502,21 +503,38 @@
       </a>`).join("")}</div>`;
   }
 
+  // The New page: first choose one video or several, then fill in only that form.
   async function viewNew() {
     const token = routeId;  // a newer page has replaced this one if this changes
     setNav("new");
     stopPolling();
     const health = await api("/health");
+    if (token !== routeId) return;
     const youtubeNote = health.platform_links
       ? `<div class="notice warn">${icon("alert")}<span>YouTube links are on for this server. Use them only for videos you own or have permission to process. YouTube's terms do not allow downloads, so this may stop working if YouTube blocks the server.</span></div>`
       : "";
-    if (token !== routeId) return;
     setPage(`
       <div class="page-head"><div><span class="eyebrow">New</span><h1>New project</h1>
-        <p>Add the long video you want to cut into clips. Uploads are checked before anything else happens.</p></div></div>
+        <p>What do you want to make clips from?</p></div></div>
+      <div class="choice-grid" role="group" aria-label="Kind of project">
+        <button type="button" class="choice" data-choice="one" aria-pressed="false">
+          ${icon("film", "i-lg")}
+          <strong>One video</strong>
+          <span>Clips come from a single video. A clip can still join several moments from it.</span>
+        </button>
+        <button type="button" class="choice" data-choice="many" aria-pressed="false">
+          ${icon("layers", "i-lg")}
+          <strong>Several videos</strong>
+          <span>Clips are chosen across up to 10 videos. One clip can join the best moment of each video.</span>
+        </button>
+      </div>
+      <div id="newBody"></div>`);
+
+    const singleForm = `
       <form id="newForm" class="card stack" style="max-width:820px">
-        <div class="field-grid">
-          <div style="grid-column:1/-1"><label for="title">Title</label><input id="title" maxlength="120" placeholder="For example: Podcast episode 12"></div>
+        <div>
+          <label for="title">Title</label>
+          <input id="title" maxlength="120" placeholder="For example: Podcast episode 12">
         </div>
         <div class="dropzone" id="dropFile">
           ${icon("upload", "i-lg")}
@@ -533,74 +551,99 @@
         </div>
         ${youtubeNote}
         <div class="row"><button type="submit" id="createBtn">${icon("plus")} Create project</button><span class="muted small" id="newStatus"></span></div>
-      </form>
+      </form>`;
+
+    const severalForm = `
       <form id="combineForm" class="card stack" style="max-width:820px">
         <div>
-          <h2 style="margin:0">Combine several videos</h2>
-          <p class="field-hint">Each video is downloaded and transcribed. Clips are then chosen across all of them: with fewer than 5 clips, the first one joins the best moment of each video; with 5 or more, every clip joins moments from several videos. Up to 10 videos.</p>
+          <label for="title">Title</label>
+          <input id="title" maxlength="120" placeholder="For example: Week 3 highlights">
         </div>
         <div>
           <label for="combineUrls">Video links, one per line</label>
-          <textarea id="combineUrls" rows="3" placeholder="https://example.com/first.mp4&#10;https://example.com/second.mp4"></textarea>
+          <textarea id="combineUrls" rows="4" placeholder="https://example.com/first.mp4&#10;https://example.com/second.mp4"></textarea>
         </div>
+        <div class="row" style="justify-content:center;color:var(--muted);font-size:.85rem"><span>or add video files</span></div>
         <div class="dropzone" id="dropFiles">
           ${icon("upload", "i-lg")}
-          <div class="title">Or drop several videos here, or click to choose them</div>
-          <div class="field-hint">MP4, MOV, WEBM or MKV</div>
+          <div class="title">Drop videos here, or click to choose several</div>
+          <div class="field-hint">MP4, MOV, WEBM or MKV. Up to 10 videos in all.</div>
           <div class="file" data-file-name></div>
           <input id="combineFiles" type="file" multiple accept=".mp4,.mov,.webm,.mkv,video/*">
         </div>
-        <div class="row"><button type="submit" id="combineBtn" class="secondary">${icon("plus")} Create combined project</button><span class="muted small" id="combineStatus"></span></div>
-      </form>`);
-    wireDropzone(document.getElementById("dropFile"));
-    wireDropzone(document.getElementById("dropFiles"));
-    document.getElementById("combineForm").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const files = Array.from(document.getElementById("combineFiles").files);
-      const urls = document.getElementById("combineUrls").value.split("\n").map((u) => u.trim()).filter(Boolean);
-      const status = document.getElementById("combineStatus");
-      if (files.length + urls.length < 2) { toast("Add at least two videos or links."); return; }
-      const form = new FormData();
-      files.forEach((f) => form.append("files", f));
-      form.append("urls", urls.join("\n"));
-      form.append("title", document.getElementById("title").value);
-      const btn = document.getElementById("combineBtn");
-      btn.disabled = true;
-      status.textContent = files.length ? "Uploading..." : "Starting...";
-      try {
-        const project = await api("/projects/combined", { method: "POST", body: form });
-        location.hash = "#/project/" + project.id;
-      } catch (err) {
-        status.textContent = "";
-        toast(err.message);
-      } finally {
-        btn.disabled = false;
-      }
+        ${youtubeNote}
+        <div class="row"><button type="submit" id="combineBtn">${icon("plus")} Create combined project</button><span class="muted small" id="combineStatus"></span></div>
+      </form>`;
+
+    const showChoice = (choice) => {
+      document.querySelectorAll(".choice").forEach((btn) => {
+        const on = btn.dataset.choice === choice;
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        btn.classList.toggle("selected", on);
+      });
+      const body = document.getElementById("newBody");
+      body.innerHTML = choice === "one" ? singleForm : severalForm;
+      if (choice === "one") wireSingle(); else wireSeveral();
+      body.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    document.querySelectorAll(".choice").forEach((btn) => {
+      btn.addEventListener("click", () => showChoice(btn.dataset.choice));
     });
-    document.getElementById("newForm").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const file = document.getElementById("file").files[0];
-      const url = document.getElementById("url").value.trim();
-      const status = document.getElementById("newStatus");
-      if (!file && !url) { toast("Choose a file or enter a link."); return; }
-      if (file && url) { toast("Use either a file or a link, not both."); return; }
-      const form = new FormData();
-      if (file) form.append("file", file);
-      if (url) form.append("url", url);
-      form.append("title", document.getElementById("title").value);
-      const btn = document.getElementById("createBtn");
-      btn.disabled = true;
-      status.textContent = file ? "Uploading..." : "Starting...";
-      try {
-        const project = await api("/projects", { method: "POST", body: form });
-        location.hash = "#/project/" + project.id;
-      } catch (err) {
-        status.textContent = "";
-        toast(err.message);
-      } finally {
-        btn.disabled = false;
-      }
-    });
+
+    const wireSingle = () => {
+      wireDropzone(document.getElementById("dropFile"));
+      document.getElementById("newForm").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const file = document.getElementById("file").files[0];
+        const url = document.getElementById("url").value.trim();
+        const status = document.getElementById("newStatus");
+        if (!file && !url) { toast("Choose a file or enter a link."); return; }
+        if (file && url) { toast("Use either a file or a link, not both."); return; }
+        const form = new FormData();
+        if (file) form.append("file", file);
+        if (url) form.append("url", url);
+        form.append("title", document.getElementById("title").value);
+        const btn = document.getElementById("createBtn");
+        btn.disabled = true;
+        status.textContent = file ? "Uploading..." : "Starting...";
+        try {
+          const project = await api("/projects", { method: "POST", body: form });
+          location.hash = "#/project/" + project.id;
+        } catch (err) {
+          status.textContent = "";
+          toast(err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    };
+
+    const wireSeveral = () => {
+      wireDropzone(document.getElementById("dropFiles"));
+      document.getElementById("combineForm").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const files = Array.from(document.getElementById("combineFiles").files);
+        const urls = document.getElementById("combineUrls").value.split("\n").map((u) => u.trim()).filter(Boolean);
+        const status = document.getElementById("combineStatus");
+        if (files.length + urls.length < 2) { toast("Add at least two videos or links."); return; }
+        const form = new FormData();
+        files.forEach((f) => form.append("files", f));
+        form.append("urls", urls.join("\n"));
+        form.append("title", document.getElementById("title").value);
+        const btn = document.getElementById("combineBtn");
+        btn.disabled = true;
+        status.textContent = files.length ? "Uploading..." : "Starting...";
+        try {
+          const project = await api("/projects/combined", { method: "POST", body: form });
+          location.hash = "#/project/" + project.id;
+        } catch (err) {
+          status.textContent = "";
+          toast(err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    };
   }
 
   // The progress card for a project: stage, message, bar and any error.

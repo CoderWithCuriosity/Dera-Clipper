@@ -573,3 +573,17 @@ details.fold > summary:focus-visible { outline: 2px solid var(--primary); outlin
 
 /* Administrator viewing a user's account */
 .view-banner { position: sticky; top: 0; z-index: 50; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 16px; background: var(--warning-soft); color: var(--text); border-bottom: 1px solid var(--warning); font-size: 14px; }
+
+/* New project: choose one video or several, then the matching form */
+.choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 820px; margin-bottom: 20px; }
+.choice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 22px; text-align: left;
+  font: inherit; color: var(--text); background: var(--surface); border: 2px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-sm); cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, background .15s; }
+.choice:hover { border-color: var(--primary); }
+.choice:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--ring); }
+.choice .i { width: 30px; height: 30px; color: var(--primary); }
+.choice strong { font-size: 1.05rem; }
+.choice span { color: var(--muted); font-size: .9rem; line-height: 1.45; }
+.choice.selected, .choice[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 4px var(--ring); }
+@media (max-width: 720px) { .choice-grid { grid-template-columns: 1fr; } }
