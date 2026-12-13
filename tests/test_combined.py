@@ -132,3 +132,20 @@ def test_a_video_that_fails_is_left_out_and_the_rest_go_on(client, sample_video,
     done = wait_for(client, f"/api/projects/{pid}", lambda p: p["status"] in ("done", "failed"))
     assert done["status"] == "done", done
     assert done["clips"][0]["sources"] == [0]
+
+
+def test_every_clip_gets_the_moment_range_not_just_the_joined_one(client, sample_video):
+    pid = _combined(client, sample_video, 2).json()["id"]
+    wait_for(client, f"/api/projects/{pid}", lambda p: p["status"] == "awaiting_settings")
+    res = client.post(f"/api/projects/{pid}/generate", json={
+        "theme": "Funny", "clip_length": 12, "clip_count": 3, "moments_per_clip": 3, "moments_min": 2,
+        "captions_style": "off", "orientation": "landscape", "resolution": "720p",
+    })
+    assert res.status_code == 202, res.text
+    done = wait_for(client, f"/api/projects/{pid}", lambda p: p["status"] in ("done", "failed"))
+    assert done["status"] == "done", done
+    clips = done["clips"]
+    assert sorted(clips[0]["sources"]) == [0, 1]  # the joined clip still has every video
+    assert len(clips) >= 2
+    for clip in clips[1:]:
+        assert 2 <= clip["moments"] <= 3, clip  # the rest follow the moments range

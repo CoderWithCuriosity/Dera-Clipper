@@ -441,9 +441,9 @@ def handle_plan(svc: Services, job: dict) -> None:
 def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, providers, usage, failure) -> None:
     """Choose moments from every video of a combined project and make the clips.
 
-    Fewer than MULTI_MIXED_FROM clips: the first clip joins the best moment of each video (each
-    trimmed to an equal share of the clip length) and the others are single moments.
-    From MULTI_MIXED_FROM clips up: every clip joins several moments, taken in turn from the videos."""
+    With "every video in one clip" on, the first clip joins one moment from each video. Every other
+    clip gets as many moments as the clip style allows (from fewest to most) and draws them from
+    different videos in turn. A clip with fewer moments than the style needs is left out."""
     pid = p["id"]
     sources = _source_list(p)
     usable = [k for k, src in enumerate(sources) if src.get("ok")]
@@ -451,24 +451,23 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
     clip_count = int(p["clip_count"])
     clip_length = float(p["clip_length"])
     merge_all = bool((loads(p.get("extras_json"), None) or {}).get("merge_all", True))
-    most = max(2, int(p.get("moments_per_clip") or 2))
-    fewest = min(most, max(2, int(p.get("moments_min") or 2)))
-    mixed_clips = clip_count >= MULTI_MIXED_FROM  # clips that each join moments from several videos
+    most = int(p.get("moments_per_clip") or 1)
+    fewest = min(most, max(1, int(p.get("moments_min") or most)))
+    # The clip style applies to every clip: each clip gets a number of moments from fewest to most.
+    mixed = count >= 2 and most > 1
     if count < 2:
         # Only one video worked: plain clips of the requested length, one moment each.
         sizes = [1] * clip_count
-    elif merge_all:
-        # The first clip joins every video. The others follow the clip count.
-        rest = clip_count - 1
-        sizes = [count] + (draw_sizes(fewest, most, rest) if mixed_clips and rest else [1] * rest)
-    elif mixed_clips:
-        sizes = draw_sizes(fewest, most, clip_count)
+        merged = False
     else:
-        sizes = [count] + [1] * (clip_count - 1)  # fewer than 5: one merged clip, the rest single
-    merged = count >= 2 and (merge_all or not mixed_clips)
+        merged = merge_all
+        rest = clip_count - 1 if merged else clip_count
+        rest_sizes = draw_sizes(fewest, most, rest) if (mixed and rest) else [1] * rest
+        sizes = ([count] if merged else []) + rest_sizes
     # Mixed clips use shorter moments, so each clip still comes out near the requested length.
-    moment_length = clip_length / ((fewest + most) / 2) if mixed_clips else clip_length
-    wanted = -(-sum(sizes) // max(1, count)) + 1 if mixed_clips else clip_count
+    moment_length = clip_length / ((fewest + most) / 2) if mixed else clip_length
+    # Plan more moments than needed, so the clips can be filled after overlaps are removed.
+    wanted = max(clip_count, -(-sum(sizes) // max(1, count)) * 2 + 1)
 
     # Each video is planned on its own timeline, so the model reads its own times.
     pools: list[list[Moment]] = []
@@ -490,6 +489,10 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
         pools.append(found)
 
     clips = assemble_combined(pools, sizes)
+    # A clip with fewer moments than the style asks for is left out, except the joined clip,
+    # which always holds every video that had a moment.
+    minimum = fewest if mixed else 1
+    clips = [c for i, c in enumerate(clips) if (merged and i == 0) or len(c) >= minimum]
     if not clips:
         raise MediaError("No clip moments could be found in these videos")
     if merged and clips[0]:
