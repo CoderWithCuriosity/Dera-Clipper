@@ -190,6 +190,7 @@ def test_storage_quota_blocks_uploads(auth_env, monkeypatch, sample_video):
 
     import clipper.pipeline as pipeline
     from clipper.api import create_app
+
     from clipper.config import load_settings as load
     from clipper.db import new_id, now_iso
     from clipper.services import Services
@@ -393,3 +394,33 @@ def test_postgres_schema_and_queue(app_env, monkeypatch):
            "ON CONFLICT (id) DO NOTHING", (now_iso(),))
     assert db.one("SELECT email FROM users WHERE id = ?", ("pg-user",))["email"] == "pg@example.com"
     db.run("DELETE FROM users WHERE id = 'pg-user'")
+
+
+def test_signed_links_use_the_bucket_region_host(app_env, monkeypatch, s3_bucket):
+    from clipper.storage_s3 import S3Storage
+
+    monkeypatch.setenv("CLIPPER_STORAGE", "s3")
+    monkeypatch.setenv("CLIPPER_S3_BUCKET", s3_bucket)
+    monkeypatch.setenv("CLIPPER_S3_REGION", "eu-north-1")
+    url = S3Storage(load_settings()).download_url("clips/p1/clip_01.mp4", "clip.mp4", attachment=False)
+    # The global endpoint makes S3 reject signed links for buckets outside us-east-1.
+    assert "s3.eu-north-1.amazonaws.com" in url
+
+
+def test_short_result_says_how_many_clips_were_asked_for(app_env):
+    from clipper.db import new_id, now_iso
+    from clipper.pipeline import _update_project_progress
+    from clipper.services import Services
+
+    svc = Services.create(load_settings())
+    pid, now = new_id(), now_iso()
+    svc.db.run("INSERT INTO projects (id, user_id, title, source_type, source_location, mode, status, clip_count, "
+               "created_at, updated_at) VALUES (?, 'u1', 'p', 'upload', 'p.mp4', 'local', 'rendering', 5, ?, ?)",
+               (pid, now, now))
+    for idx in (1, 2):
+        svc.db.run("INSERT INTO clips (id, project_id, idx, start_sec, end_sec, status, created_at, updated_at) "
+                   "VALUES (?, ?, ?, 0, 10, 'done', ?, ?)", (new_id(), pid, idx, now, now))
+    _update_project_progress(svc, pid)
+    row = svc.db.one("SELECT status, status_message FROM projects WHERE id = ?", (pid,))
+    assert row["status"] == "done"
+    assert "You asked for 5, but only 2 fit in this video" in row["status_message"]

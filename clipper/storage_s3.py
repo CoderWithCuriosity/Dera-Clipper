@@ -29,8 +29,10 @@ class S3Storage:
         self.cache.mkdir(parents=True, exist_ok=True)
         from botocore.config import Config
 
+        # Use the bucket's own region endpoint. The global endpoint makes signed links fail with 400/403.
+        endpoint = settings.s3_endpoint_url or f"https://s3.{settings.s3_region}.amazonaws.com"
         self.client = boto3.client(
-            "s3", region_name=settings.s3_region, endpoint_url=settings.s3_endpoint_url,
+            "s3", region_name=settings.s3_region, endpoint_url=endpoint,
             config=Config(signature_version="s3v4"),
         )
 

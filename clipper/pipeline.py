@@ -491,7 +491,13 @@ def _update_project_progress(svc: Services, project_id: str) -> None:
         svc.set_project(project_id, progress=round(finished / total, 3),
                         status_message=f"Rendered {finished} of {total} clips")
         return
-    message = f"{done} of {total} clips are ready"
+    asked = (svc.db.one("SELECT clip_count FROM projects WHERE id = ?", (project_id,)) or {}).get("clip_count") or total
+    if done == total and total < asked:
+        # Say why: the video was too short for the clips asked for, so the user knows what to change.
+        message = (f"{done} clips are ready. You asked for {asked}, but only {total} fit in this video. "
+                   "For more clips, ask for a shorter clip length or fewer moments per clip.")
+    else:
+        message = f"{done} of {total} clips are ready"
     if done < total:
         message += f". {total - done} failed and can be regenerated"
     svc.set_project(project_id, status="done", progress=1.0, status_message=message)
