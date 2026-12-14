@@ -118,6 +118,15 @@ CREATE TABLE IF NOT EXISTS transcripts (
     language TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS media_cache (
+    media_id TEXT PRIMARY KEY,
+    source_key TEXT NOT NULL,
+    duration REAL,
+    file_size INTEGER,
+    transcript_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS effects (
     id TEXT PRIMARY KEY,
     theme TEXT NOT NULL,

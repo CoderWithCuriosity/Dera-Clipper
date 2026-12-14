@@ -12,7 +12,9 @@ from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 
+from . import mediacache
 from .db import dumps, loads, new_id, now_iso
+from .mediacache import media_id_for
 from .media import MediaError, cover_boxes, frame_size, thumb_key
 from .planner import (
     HEURISTIC, MULTI_MIXED_FROM, SOURCE_OFFSET, Moment, assemble_combined, clip_parts, clip_sources, draw_sizes,
@@ -179,12 +181,19 @@ def handle_download(svc: Services, job: dict) -> None:
 
     if p["source_type"] == "link":
         max_bytes = svc.settings.upload_max_mb * 1024 * 1024
+        mid = media_id_for(p["source_location"])
+        cached = mediacache.cached_source(svc.db, mid)
+        if cached and svc.storage.exists(cached["source_key"]):
+            # Someone already downloaded this link: reuse their saved copy, no download needed.
+            svc.set_project(pid, source_key=cached["source_key"], status="acquiring",
+                            status_message="Using the copy saved from this link")
+            return _finish_download(svc, pid, ff)
         if is_platform_link(p["source_location"]):
             if not platform_links_allowed(svc):
                 raise MediaError("YouTube links are turned off on this server")
             svc.set_project(pid, status="acquiring", status_message="Downloading from YouTube")
-            local = download_platform_link(p["source_location"], work, svc.require_ffmpeg().binary, max_bytes,
-                                                   svc.settings.youtube_cookies_file)
+            local = download_platform_link(p["source_location"], work, ff.binary, max_bytes,
+                                           svc.settings.youtube_cookies_file)
             ext = local.suffix.lower()
         else:
             svc.set_project(pid, status="acquiring", status_message="Downloading the video")
@@ -199,15 +208,21 @@ def handle_download(svc: Services, job: dict) -> None:
             check_upload_header(local, ext)
         except SecurityError as exc:
             raise MediaError(str(exc)) from exc
-        key = f"uploads/{pid}/source{ext}"
+        # Shared links are stored once under media/ so every project with the same link can reuse them.
+        key = mediacache.source_key_for(mid, ext) if mid else f"uploads/{pid}/source{ext}"
         svc.storage.put_file(key, local)
         svc.set_project(pid, source_key=key)
-        p = _project(svc, pid)  # reload: the storage key was just saved
+        _finish_download(svc, pid, ff, media_id=mid)
     else:
         svc.set_project(pid, status="acquiring", status_message="Checking the upload")
-        if not p.get("source_key"):
+        if not _project(svc, pid).get("source_key"):
             raise MediaError("The uploaded file is missing")
+        _finish_download(svc, pid, ff)
 
+
+def _finish_download(svc: Services, pid: str, ff, media_id: Optional[str] = None) -> None:
+    """Check the saved source, read its duration, and queue transcription."""
+    p = _project(svc, pid)
     local = svc.storage.local_path(p["source_key"])
     info = ff.probe(local)
     if info["duration"] <= 1:
@@ -219,16 +234,34 @@ def handle_download(svc: Services, job: dict) -> None:
     if not info["has_audio"]:
         raise MediaError("This video has no audio track, so there is nothing to transcribe")
 
+    size = local.stat().st_size
     svc.set_project(
-        pid, duration=round(info["duration"], 2), file_size=local.stat().st_size,
+        pid, duration=round(info["duration"], 2), file_size=size,
         status="queued", status_message="Ready for transcription",
     )
-    svc.queue.enqueue(job["user_id"], pid, "transcribe")
+    if media_id:
+        mediacache.record_source(svc.db, media_id, p["source_key"], round(info["duration"], 2), size)
+    svc.queue.enqueue(p["user_id"], pid, "transcribe")
+
+
+def _save_transcript(svc: Services, pid: str, engine: str, language, segments, words) -> None:
+    svc.db.run("DELETE FROM transcripts WHERE project_id = ?", (pid,))
+    svc.db.run(
+        "INSERT INTO transcripts (project_id, segments_json, words_json, engine, language, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (pid, dumps(segments), dumps(words) if words else None, engine, language, now_iso()),
+    )
 
 
 def handle_transcribe(svc: Services, job: dict) -> None:
     pid = job["project_id"]
     p = _project(svc, pid)
+    if _load_transcript(svc, pid) is None and p.get("source_type") == "link":
+        # The same link was transcribed before (by any project): reuse that transcript.
+        reused = mediacache.cached_transcript(svc.db, media_id_for(p["source_location"]))
+        if reused:
+            _save_transcript(svc, pid, reused.get("engine") or "cache", reused.get("language"),
+                             reused.get("segments") or [], reused.get("words"))
     if _load_transcript(svc, pid) is not None:
         svc.set_project(pid, status="awaiting_settings", status_message="Transcript ready. Choose a theme and clip settings.")
         if p.get("parent_id"):
@@ -266,13 +299,11 @@ def handle_transcribe(svc: Services, job: dict) -> None:
         audio.unlink(missing_ok=True)
         raise TranscriptionError("No transcription engine could run. " + "; ".join(errors))
 
-    svc.db.run("DELETE FROM transcripts WHERE project_id = ?", (pid,))
-    svc.db.run(
-        "INSERT INTO transcripts (project_id, segments_json, words_json, engine, language, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (pid, dumps(transcript.segments), dumps(transcript.words) if transcript.words else None,
-         transcript.engine, transcript.language, now_iso()),
-    )
+    _save_transcript(svc, pid, transcript.engine, transcript.language, transcript.segments, transcript.words)
+    if p.get("source_type") == "link" and media_id_for(p["source_location"]):
+        mediacache.record_transcript(svc.db, media_id_for(p["source_location"]), p["source_key"],
+                                     transcript.engine, transcript.language, transcript.segments,
+                                     transcript.words)
     svc.set_project(
         pid, status="awaiting_settings", progress=1.0, transcription_engine=transcript.engine,
         status_message="Transcript ready. Choose a theme and clip settings.",

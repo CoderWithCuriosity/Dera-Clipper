@@ -64,7 +64,7 @@
   function fmtDate(iso) {
     if (!iso) return "";
     const d = new Date(iso);
-    return isNaN(d) ? esc(iso) : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    return isNaN(d) ? esc(iso) : d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
   }
 
   const STATUS = {

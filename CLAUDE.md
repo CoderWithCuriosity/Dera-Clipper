@@ -157,7 +157,7 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 ## Current server (new AWS account)
 
 - The account in the sections above is superseded. The new account is 904428108851, region eu-north-1 (other regions are blocked by an organization policy).
-- Instance `i-0b6ff4b1a83be616b` (c7i-flex.large, 4 GB RAM), Ubuntu, root volume 8 GiB plus a 20 GiB data volume mounted at `/var/lib/clipper`. Elastic IP 16.171.252.253. Site: http://16.171.252.253.
+- Instance `i-0b6ff4b1a83be616b` (c7i-flex.large, 4 GB RAM), Ubuntu, root volume 8 GiB plus a 20 GiB data volume mounted at `/var/lib/clipper`. Elastic IP 13.50.70.141. Site: http://13.50.70.141.
 - Storage: S3 bucket `clipper-904428108851-eu-north-1`, public access blocked. The instance uses role `clipper-server-role` (bucket-only policy). No access keys on the server.
 - Services: `clipper` (web) and `clipper-worker`. Settings: `/etc/clipper/clipper.env`. SSH key: `C:\Users\hp\.ssh\clipper.pem`, user `ubuntu`.
 - Registration is open until the admin has signed up. The first account becomes admin. Set `CLIPPER_ADMIN_EMAIL` to the admin's email and close registration afterward.
