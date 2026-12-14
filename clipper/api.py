@@ -99,6 +99,9 @@ class GenerateBody(BaseModel):
     outro: bool = False
     merge_all: bool = True  # combined projects: the first clip joins every video
     quick: bool = False  # the AI chooses every highlight and all settings
+    jump_cuts: bool = True  # cut out pauses longer than 0.4 seconds
+    sound_hits: bool = True  # a theme sound on trigger words such as money, wow, no, bro
+    emphasis: bool = True  # colour numbers, ALL-CAPS words and key words in captions
 
 
 class LibraryRequestBody(BaseModel):
@@ -119,6 +122,9 @@ class ClipSettingsBody(BaseModel):
     orientation: Optional[str] = None
     resolution: Optional[str] = None
     mirror: Optional[bool] = None
+    jump_cuts: Optional[bool] = None
+    sound_hits: Optional[bool] = None
+    emphasis: Optional[bool] = None
     logo: Optional[LogoBody] = None   # this clip's logo only; unset keeps the clip's current logo
 
 
@@ -1279,6 +1285,9 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             opts["resolution"] = body.resolution
         if body.mirror is not None:
             opts["mirror"] = body.mirror
+        for flag in ("jump_cuts", "sound_hits", "emphasis"):
+            if getattr(body, flag) is not None:
+                opts[flag] = getattr(body, flag)
         if body.logo is not None:
             logo = clean_logo(body.logo.model_dump())
             if logo["enabled"] and not _logo_available(s, user["id"], clip["project_id"], clip_id):
@@ -1286,6 +1295,11 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             opts["logo"] = logo
         _check_clip_options(opts.get("captions_style", "classic"), opts.get("orientation", "landscape"),
                             opts.get("resolution", "1080p"))
+        # Keep the current version as a backup, so a regenerate can be undone with "Use previous version".
+        if clip.get("output_key") and s.storage.exists(clip["output_key"]):
+            previous_key = _previous_key(clip)
+            s.storage.copy(clip["output_key"], previous_key)
+            opts["previous"] = {"key": previous_key, "settings": _without_previous(loads(clip["settings_json"], {}) or {})}
         s.db.run(
             "UPDATE clips SET status = 'pending', settings_json = ?, error = NULL, output_key = NULL, updated_at = ? "
             "WHERE id = ?",
@@ -1294,6 +1308,32 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
         s.set_project(project["id"], status="rendering", status_message="Regenerating a clip")
         s.queue.enqueue(user["id"], project["id"], "render", {"clip_id": clip_id})
         return {"queued": True, "clip_id": clip_id}
+
+    @app.post("/api/clips/{clip_id}/previous")
+    def use_previous_version(clip_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Swap the clip back to the version kept before the last regenerate (and keep this one as the backup)."""
+        clip = _clip_owned(s, clip_id, user)
+        project = _owned(s, "projects", clip["project_id"], user)
+        if project["status"] in ACTIVE_STATES:
+            raise HTTPException(409, "The project is still working")
+        opts = loads(clip["settings_json"], {}) or {}
+        previous = opts.get("previous") or {}
+        if not previous.get("key") or not s.storage.exists(previous["key"]):
+            raise HTTPException(404, "There is no previous version for this clip")
+        if not clip.get("output_key") or not s.storage.exists(clip["output_key"]):
+            raise HTTPException(409, "This clip has no finished version to swap")
+        swap_key = f"clips/{clip['project_id']}/clip_{clip['idx']:02d}.swap.mp4"
+        # Three copies swap the two versions without downloading them.
+        s.storage.copy(clip["output_key"], swap_key)
+        s.storage.copy(previous["key"], clip["output_key"])
+        s.storage.copy(swap_key, previous["key"])
+        s.storage.delete(swap_key)
+        new_opts = {**previous.get("settings", {}), "previous": {
+            "key": previous["key"], "settings": _without_previous(opts)}}
+        s.db.run("UPDATE clips SET settings_json = ?, updated_at = ? WHERE id = ?",
+                 (dumps(new_opts), now_iso(), clip_id))
+        s.storage.delete(thumb_key(clip["project_id"], clip["idx"]))
+        return {"ok": True, "clip_id": clip_id}
 
     @app.get("/api/clips/{clip_id}/thumbnail")
     def clip_thumbnail(clip_id: str, download: bool = False, user: dict = clip_media_dep,
@@ -1793,6 +1833,14 @@ def _validate_setting(key: str, value, svc: Services) -> None:
         lo, hi = bounds[key]
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not lo <= value <= hi:
             raise HTTPException(400, f"The logo setting must be between {lo} and {hi}")
+
+
+def _previous_key(clip: dict) -> str:
+    return f"clips/{clip['project_id']}/clip_{clip['idx']:02d}.prev.mp4"
+
+
+def _without_previous(opts: dict) -> dict:
+    return {k: v for k, v in opts.items() if k != "previous"}
 
 
 def _check_clip_options(captions: str, orientation: str, resolution: str) -> None:

@@ -12,7 +12,7 @@ from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 
-from . import mediacache
+from . import clipfx, mediacache
 from .db import dumps, loads, new_id, now_iso
 from .mediacache import media_id_for
 from .media import MediaError, cover_boxes, frame_size, thumb_key
@@ -513,6 +513,7 @@ def handle_plan(svc: Services, job: dict) -> None:
         "resolution": p["resolution"], "mirror": bool(p["mirror"]),
         "logo": loads(p.get("logo_json"), None),
         "bumpers": {"intro": bool(extras.get("intro")), "outro": bool(extras.get("outro"))},
+        **clip_extras(extras),
     })
     now = now_iso()
     clip_ids: list[str] = []
@@ -628,6 +629,7 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
         "resolution": p["resolution"], "mirror": bool(p["mirror"]),
         "logo": loads(p.get("logo_json"), None),
         "bumpers": {"intro": bool(extras.get("intro")), "outro": bool(extras.get("outro"))},
+        **clip_extras(extras),
     })
     now = now_iso()
     clip_ids: list[str] = []
@@ -700,7 +702,6 @@ def handle_render(svc: Services, job: dict) -> None:
             # Each moment is cut from its own video; captions sit on the shared timeline.
             sources = clip_sources(clip["start_sec"], clip.get("segments_json"))
             shared = [(k * SOURCE_OFFSET + a, k * SOURCE_OFFSET + b) for (a, b), k in zip(parts, sources)]
-            origins = [_source_path(svc, p, k) for k in sources]
             has_audio = True  # every video in a combined project was checked for audio
             cover = ()  # watermark covers belong to a single video, so they are not used here
         else:
@@ -708,11 +709,26 @@ def handle_render(svc: Services, job: dict) -> None:
             info = ff.probe(local)
             has_audio = info["has_audio"]
             shared = parts
+            sources = None
+        words = transcript.words if transcript is not None else None
+        # Jump cuts: pauses are removed from the moments before anything else is laid out.
+        if opts.get("jump_cuts") and words:
+            shared, sources = clipfx.jump_cut(shared, sources, words)
+            if multi:
+                parts = [(a - k * SOURCE_OFFSET, b - k * SOURCE_OFFSET) for (a, b), k in zip(shared, sources)]
+            else:
+                parts = list(shared)
+        if multi:
+            origins = [_source_path(svc, p, k) for k in sources]
+        # Sound hits: a theme sound on each trigger word, placed on the joined timeline.
+        hit_effects = []
+        if opts.get("sound_hits") and words:
+            hit_effects = _sound_hit_effects(svc, p, clip_id, words, shared, lead)
         if style != "off" and transcript is not None:
             from .media import build_mix_captions_ass
 
             captions = build_mix_captions_ass(transcript.segments, transcript.words, shared, width, height, style,
-                                              lead=lead)
+                                              lead=lead, emphasis=bool(opts.get("emphasis")))
         logo = _resolve_logo(svc, p["user_id"], opts.get("logo"), project_id=pid, clip_id=clip_id)
         out = work / "clip.mp4"
         work.mkdir(parents=True, exist_ok=True)
@@ -720,7 +736,7 @@ def handle_render(svc: Services, job: dict) -> None:
             ff.render_mix(
                 origins[0], out, parts, work_dir=work, orientation=orientation, resolution=resolution,
                 mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio, logo=logo,
-                intro=intro, outro=outro, cover=cover, sources=origins,
+                intro=intro, outro=outro, cover=cover, sources=origins, effects=hit_effects,
             )
         elif len(parts) > 1 or intro is not None or outro is not None:
             # Watermark covers are read from the project when a clip is rendered, so the latest
@@ -730,7 +746,7 @@ def handle_render(svc: Services, job: dict) -> None:
             ff.render_mix(
                 local, out, parts, work_dir=work, orientation=orientation, resolution=resolution,
                 mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio, logo=logo,
-                intro=intro, outro=outro, cover=covers,
+                intro=intro, outro=outro, cover=covers, effects=hit_effects,
             )
         else:
             from .media import Effect
@@ -741,9 +757,11 @@ def handle_render(svc: Services, job: dict) -> None:
                 Effect(path=path, kind=e["kind"], at=float(e["at"]), duration=float(e.get("duration", 0)))
                 for e, path in _resolve_effects(svc, pid, loads(clip["effects_json"], []), p["theme"],
                                                  clip["end_sec"] - clip["start_sec"])
-            ]
+            ] + hit_effects
+            # A jump cut can shorten the one remaining part, so use its own start and end.
+            cut_start, cut_end = parts[0] if parts else (clip["start_sec"], clip["end_sec"])
             ff.render_clip(
-                local, out, clip["start_sec"], clip["end_sec"], work_dir=work,
+                local, out, cut_start, cut_end, work_dir=work,
                 orientation=orientation, resolution=resolution,
                 mirror=bool(opts.get("mirror")), captions=captions, has_audio=has_audio,
                 effects=effects, logo=logo, cover=covers,
@@ -766,6 +784,29 @@ def handle_render(svc: Services, job: dict) -> None:
     finally:
         shutil.rmtree(work, ignore_errors=True)
         _update_project_progress(svc, pid)
+
+
+def clip_extras(extras: dict) -> dict:
+    """Jump cuts, sound hits and emphasis captions: on for new clips unless the project turned them off."""
+    return {"jump_cuts": bool(extras.get("jump_cuts", True)), "sound_hits": bool(extras.get("sound_hits", True)),
+            "emphasis": bool(extras.get("emphasis", True))}
+
+
+def _sound_hit_effects(svc: Services, project: dict, clip_id: str, words: list, shared: list,
+                      lead: float) -> list:
+    """Sound effects for the trigger words of one clip, from the project's theme library."""
+    from . import clipfx
+    from .effects import _rows
+    from .media import Effect
+
+    library_id = project.get("library_id") or "platform"
+    rows = [r for r in _rows(svc, project["theme"], library_id) if r["kind"] == "sound"]
+    hits = clipfx.hit_times(words, shared, lead=lead)
+    placements = clipfx.hit_placements(hits, rows, seed=clip_id)
+    return [
+        Effect(path=path, kind="sound", at=float(e["at"]), duration=float(e.get("duration", 0)))
+        for e, path in _resolve_effects(svc, project["id"], placements, project["theme"], 0.0)
+    ]
 
 
 def _saved_covers(svc: Services, project: dict) -> list:

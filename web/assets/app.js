@@ -777,6 +777,11 @@
             <label class="check"><input id="mirror" type="checkbox" ${cur.mirror ? "checked" : ""}> Mirror the video</label>
             <label class="check"><input id="effects" type="checkbox" ${cur.effects ? "checked" : ""}> Add sound effects and B-roll</label>
           </div>
+          <div class="toggle-row">
+            <label class="check"><input id="jump_cuts" type="checkbox" ${cur.jump_cuts !== false ? "checked" : ""}> Cut out pauses longer than 0.4 seconds</label>
+            <label class="check"><input id="sound_hits" type="checkbox" ${cur.sound_hits !== false ? "checked" : ""}> Sound on words like money, wow, no, bro</label>
+            <label class="check"><input id="emphasis" type="checkbox" ${cur.emphasis !== false ? "checked" : ""}> Highlight numbers and key words in captions</label>
+          </div>
           ${logoBlock("g", logoCfg, logoRes.logo, "#orientation")}
           ${bumperChecks("g", extrasCfg, brandRes.branding)}
           ${project.source_type === "multi" ? `<label class="check"><input id="merge_all" type="checkbox" ${project.extras && project.extras.merge_all === false ? "" : "checked"}> Put every video in one clip (the first clip)</label>` : ""}
@@ -861,6 +866,11 @@
                 <div><label for="r_orient_${esc(c.id)}">Orientation</label><select id="r_orient_${esc(c.id)}">${optionList(ORIENTATION_OPTIONS, (c.settings || {}).orientation)}</select></div>
               </div>
               <label class="check"><input type="checkbox" id="r_mirror_${esc(c.id)}" ${(c.settings || {}).mirror ? "checked" : ""}> Mirror the video</label>
+              <div class="toggle-row">
+                <label class="check"><input type="checkbox" id="r_jump_${esc(c.id)}" ${(c.settings || {}).jump_cuts === true ? "checked" : ""}> Cut out pauses</label>
+                <label class="check"><input type="checkbox" id="r_hits_${esc(c.id)}" ${(c.settings || {}).sound_hits === true ? "checked" : ""}> Sound on trigger words</label>
+                <label class="check"><input type="checkbox" id="r_emph_${esc(c.id)}" ${(c.settings || {}).emphasis === true ? "checked" : ""}> Emphasis captions</label>
+              </div>
               ${logoBlock(`c_${c.id}`, (c.settings || {}).logo || logoCfg, logoRes.logo, `#r_orient_${c.id}`)}
               <div class="row" style="gap:10px;flex-wrap:wrap">
                 <span class="small muted">${(c.settings || {}).logo_file ? `Logo for this clip: ${esc((c.settings || {}).logo_file.name)}` : "Logo for this clip: uses this video's logo or your default"}</span>
@@ -878,7 +888,8 @@
                   <button type="button" class="secondary sm" data-thumb-more="${esc(c.id)}">${icon("sparkle")} More thumbnail options</button></div>
                   <div class="thumb-grid" id="thumbopts_${esc(c.id)}"></div>
                 </div></div>` : ""}
-              <div><button class="sm" data-regen="${esc(c.id)}" ${active ? "disabled" : ""}>${icon("refresh")} Apply to this clip</button></div>
+              <div><button class="sm" data-regen="${esc(c.id)}" ${active ? "disabled" : ""}>${icon("refresh")} Apply to this clip</button>
+                ${(c.settings || {}).previous ? `<button class="secondary sm" data-prev="${esc(c.id)}" ${active ? "disabled" : ""}>Use previous version</button>` : ""}</div>
             </div></details>` : ""}
           </div>
         </article>`).join("");
@@ -967,6 +978,9 @@
               clip_count: Number(document.getElementById("clip_count").value),
               mirror: document.getElementById("mirror").checked,
               effects: document.getElementById("effects").checked,
+              jump_cuts: document.getElementById("jump_cuts").checked,
+              sound_hits: document.getElementById("sound_hits").checked,
+              emphasis: document.getElementById("emphasis").checked,
               captions_style: document.getElementById("captions_style").value,
               orientation: document.getElementById("orientation").value,
               resolution: document.getElementById("resolution").value,
@@ -1012,10 +1026,18 @@
           captions_style: document.getElementById(`r_caps_${cid}`).value,
           orientation: document.getElementById(`r_orient_${cid}`).value,
           mirror: document.getElementById(`r_mirror_${cid}`).checked,
+          jump_cuts: document.getElementById(`r_jump_${cid}`).checked,
+          sound_hits: document.getElementById(`r_hits_${cid}`).checked,
+          emphasis: document.getElementById(`r_emph_${cid}`).checked,
           logo: readLogo(`c_${cid}`),
         };
         btn.disabled = true;
         try { await api(`/clips/${encodeURIComponent(cid)}/regenerate`, { method: "POST", json: body }); toast("Clip queued"); render(); }
+        catch (err) { toast(err.message); btn.disabled = false; }
+      }));
+      app.querySelectorAll("[data-prev]").forEach((btn) => btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try { await api(`/clips/${encodeURIComponent(btn.dataset.prev)}/previous`, { method: "POST" }); toast("Previous version restored"); render(); }
         catch (err) { toast(err.message); btn.disabled = false; }
       }));
       app.querySelectorAll("[data-clip-logo-pick]").forEach((btn) => btn.addEventListener("click", () => {

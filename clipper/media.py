@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
+from . import clipfx
 from .config import Settings
 
 ORIENTATIONS = ("landscape", "vertical", "square")
@@ -317,6 +318,7 @@ class Ffmpeg:
         outro: Optional[Path] = None,
         cover: Sequence[tuple[int, int, int, int]] = (),
         sources: Optional[Sequence[Path]] = None,
+        effects: Sequence[Effect] = (),
     ) -> Path:
         """Join several moments into one clip, in the order given. Each moment is cut and framed
         first, the parts are joined without re-encoding, and the joined clip then gets captions and
@@ -374,7 +376,7 @@ class Ffmpeg:
         # The frame is already right, so only captions and the logo are added on this pass.
         return self.render_clip(
             joined, dst, 0.0, total, work_dir=work_dir, orientation=orientation, resolution=resolution,
-            mirror=False, captions=captions, has_audio=has_audio, logo=logo,
+            mirror=False, captions=captions, has_audio=has_audio, logo=logo, effects=effects,
         )
 
 
@@ -392,7 +394,15 @@ def _ass_text(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ").strip()
 
 
-def _caption_lines(segments, words, clip_start: float, clip_end: float, karaoke: bool) -> list[tuple[float, float, str]]:
+def _emphasise(text: str, raw: str, emphasis: bool) -> str:
+    """Colour a word that matters (a number, an ALL-CAPS word, or one from the emphasis list)."""
+    if emphasis and text and clipfx.is_emphasis(raw):
+        return clipfx.EMPHASIS_TAG + text + clipfx.EMPHASIS_END
+    return text
+
+
+def _caption_lines(segments, words, clip_start: float, clip_end: float, karaoke: bool,
+                   emphasis: bool = False) -> list[tuple[float, float, str]]:
     """Caption lines for one clip. Text is escaped here, once, so karaoke tags survive."""
     lines: list[tuple[float, float, str]] = []
     if words:
@@ -406,10 +416,10 @@ def _caption_lines(segments, words, clip_start: float, clip_end: float, karaoke:
                 parts = []
                 for x in bucket:
                     cs = max(1, round((x["end"] - x["start"]) * 100))
-                    parts.append("{\\k%d}%s" % (cs, _ass_text(x["word"].strip())))
+                    parts.append("{\\k%d}%s" % (cs, _emphasise(_ass_text(x["word"].strip()), x["word"], emphasis)))
                 text = " ".join(parts)
             else:
-                text = " ".join(_ass_text(x["word"].strip()) for x in bucket)
+                text = " ".join(_emphasise(_ass_text(x["word"].strip()), x["word"], emphasis) for x in bucket)
             lines.append((bucket[0]["start"], bucket[-1]["end"], text))
             bucket.clear()
 
@@ -453,6 +463,7 @@ def build_mix_captions_ass(
     height: int,
     style: str = "classic",
     lead: float = 0.0,
+    emphasis: bool = False,
 ) -> Optional[str]:
     """Captions for one or more moments joined into one clip. Each range is a moment in the
     source video. Its captions are moved onto the joined timeline, one moment after another."""
@@ -462,7 +473,7 @@ def build_mix_captions_ass(
     lines: list[tuple[float, float, str]] = []
     offset = lead  # seconds of intro that come before the first moment
     for clip_start, clip_end in ranges:
-        for a, b, text in _caption_lines(segments, words, clip_start, clip_end, karaoke):
+        for a, b, text in _caption_lines(segments, words, clip_start, clip_end, karaoke, emphasis):
             a_in = min(max(a, clip_start), clip_end)
             b_in = min(max(b, clip_start), clip_end)
             lines.append((offset + a_in - clip_start, offset + b_in - clip_start, text))

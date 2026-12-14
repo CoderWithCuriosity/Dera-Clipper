@@ -268,7 +268,10 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
         resolution=resolution, moments_per_clip=per_clip, moments_min=fewest, logo_json=dumps(logo),
         extras_json=dumps({**(loads(project.get("extras_json"), None) or {}),
                            "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
-                           "merge_all": bool(opts.get("merge_all", True)), "quick": bool(opts.get("quick"))}),
+                           "merge_all": bool(opts.get("merge_all", True)), "quick": bool(opts.get("quick")),
+                           "jump_cuts": bool(opts.get("jump_cuts", True)),
+                           "sound_hits": bool(opts.get("sound_hits", True)),
+                           "emphasis": bool(opts.get("emphasis", True))}),
         error=None, status="planning", status_message="Queued for planning", progress=0.0,
     )
     svc.queue.enqueue(project["user_id"], project["id"], "plan")

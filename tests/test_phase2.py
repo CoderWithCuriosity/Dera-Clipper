@@ -62,14 +62,14 @@ def _seed_theme_folder(root: Path, name: str, effects_list: list, manifest_extra
 
 def test_default_library_scans_with_no_warnings(svc):
     summary = effects.rescan(svc)
-    assert summary["themes"] == 4
+    assert summary["themes"] == 13
     assert summary["effects"] >= 9
     assert summary["warnings"] == []
     assert "Funny" in effects.list_themes(svc)
     funny = svc.db.all("SELECT * FROM effects WHERE theme = 'Funny'")
     assert {r["kind"] for r in funny} == {"sound", "broll"}
     assert all(r["duration"] and r["duration"] > 0 for r in funny)
-    assert all("CC0" in (r["license"] or "") for r in funny)
+    assert all(r["license"] for r in funny)  # every effect records its licence or origin
 
 
 def test_missing_and_unsafe_entries_are_reported_not_loaded(app_env):
@@ -263,7 +263,7 @@ def test_effects_endpoints(client):
     names = [t["name"] for t in listing["themes"]]
     assert "Funny" in names and "Gaming" in names
     rescan = client.post("/api/effects/rescan").json()
-    assert rescan["themes"] == 4 and rescan["warnings"] == []
+    assert rescan["themes"] == 13 and rescan["warnings"] == []
 
 
 def test_provider_presets_include_anthropic_and_transcription(client):

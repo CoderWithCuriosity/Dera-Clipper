@@ -109,6 +109,13 @@ class S3Storage:
         if local.exists():
             local.unlink()
 
+    def copy(self, src_key: str, dst_key: str) -> None:
+        """Copy an object inside the bucket (no download). Drops any stale cached copy of the destination."""
+        self.client.copy({"Bucket": self.bucket, "Key": self._key(src_key)}, self.bucket, self._key(dst_key))
+        stale = self.cache.joinpath(*dst_key.split("/"))
+        if stale.is_file():
+            stale.unlink()
+
     def delete_prefix(self, prefix: str) -> None:
         full = self._key(prefix) + "/"
         paginator = self.client.get_paginator("list_objects_v2")
