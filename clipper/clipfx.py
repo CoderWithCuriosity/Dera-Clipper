@@ -26,6 +26,8 @@ HIT_CATEGORY = {
     "unbelievable": "wow",
     "no": "no", "nope": "no", "never": "no",
     "bro": "bro", "bruh": "bro", "dude": "bro",
+    "punch": "fight", "punched": "fight", "kick": "fight", "kicked": "fight", "slap": "fight",
+    "fight": "fight", "fighting": "fight", "hit": "fight",
 }
 
 # Words that get the emphasis colour (numbers and ALL-CAPS words are always emphasised).

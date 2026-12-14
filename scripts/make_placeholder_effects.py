@@ -52,45 +52,67 @@ SOUNDS = {
     "level-up": ("aevalsrc=0.3*(sin(2*PI*523*t)*between(t\\,0\\,0.15)+sin(2*PI*659*t)*between(t\\,0.15\\,0.3)+sin(2*PI*784*t)*between(t\\,0.3\\,0.45)+sin(2*PI*1046*t)*between(t\\,0.45\\,1.0)):d=1.1", "afade=t=out:st=0.8:d=0.3", ["win", "level"]),
     "fail-blip": ("aevalsrc=0.3*sin(2*PI*(400-200*t)*t)*between(t\\,0\\,0.6):d=0.7", "", ["fail", "oops"]),
     "shock-stab": ("aevalsrc=0.5*sin(2*PI*90*t)*exp(-7*t)+0.2*sin(2*PI*1500*t)*exp(-18*t):d=1.0", "", ["shock", "surprise"]),
+    "punch": ("anoisesrc=d=0.25:c=brown:a=0.9", "lowpass=f=900,afade=t=out:st=0.05:d=0.2", ["fight", "punch", "hit"]),
+    "kick": ("aevalsrc=0.9*sin(2*PI*(120-80*t)*t)*exp(-14*t):d=0.5", "", ["fight", "kick", "hit"]),
+    "swoosh-fight": ("anoisesrc=d=0.5:c=white:a=0.5", "highpass=f=1200,afade=t=in:d=0.15,afade=t=out:st=0.15:d=0.35", ["fight", "swoosh", "move"]),
+    "body-slam": ("aevalsrc=0.8*sin(2*PI*60*t)*exp(-8*t)+0.3*sin(2*PI*180*t)*exp(-20*t):d=0.7", "", ["fight", "impact", "big"]),
+    "flash-pop": ("aevalsrc=0.6*sin(2*PI*2400*t)*exp(-25*t)+0.3*sin(2*PI*1200*t)*exp(-12*t):d=0.5", "", ["flash", "light", "wow"]),
+}
+
+# Visual effects (B-roll). Each: (file name, FFmpeg video source, tags, colour for a fallback label).
+# They are animated: flashes, impacts, explosions and speed lines. Each is about 2 seconds.
+VISUALS = {
+    "flash-white": ("color=c=white:s=640x360:r=25:d=1.2,fade=t=in:st=0:d=0.1,fade=t=out:st=0.2:d=1.0", ["flash", "light"]),
+    "flash-red": ("color=c=red:s=640x360:r=25:d=1.0,fade=t=out:st=0.1:d=0.9", ["flash", "fight", "red"]),
+    "impact-burst": ("gradients=s=640x360:d=2:speed=0.08:c0=red:c1=black:c2=yellow", ["fight", "impact", "punch"]),
+    "explosion": ("zoneplate=s=640x360:d=2,hue=s=2,eq=brightness=0.1", ["fight", "explosion", "action"]),
+    "speed-lines": ("testsrc2=s=640x360:r=25:d=2,hue=s=0,eq=contrast=2.5", ["fight", "motion", "speed"]),
+    "gold-flash": ("gradients=s=640x360:d=1.5:speed=0.2:c0=yellow:c1=white:c2=orange", ["flash", "wow", "reveal"]),
+    "dark-smoke": ("gradients=s=640x360:d=2.5:speed=0.03:c0=black:c1=gray:c2=black", ["tension", "horror", "tragedy"]),
 }
 
 # Themes: display name, description, the sounds to make, and one colour B-roll clip.
 THEMES = {
-    "default": ("Default", "A general set for any talk or story: pops, dings, whooshes and hits.",
-                ["ding", "pop", "tick", "whoosh", "hit", "riser", "boom", "sparkle", "coin", "cash-register"],
-                ("broll/default-card.mp4", "white")),
-    "movie": ("Movie", "Cinematic stingers: risers, booms, bells, sad piano and drum rolls.",
-              ["riser", "boom", "bell", "piano-sad", "whoosh", "drum-roll", "sparkle", "shock-stab"],
-              ("broll/movie-title.mp4", "black")),
-    "comedy": ("Comedy", "Punchlines: airhorns, boings, sad trombones, record scratches and buzzers.",
-               ["airhorn", "boing", "sad-trombone", "record-scratch", "pop", "fail-blip", "buzzer", "hit"],
-               ("broll/comedy-reaction.mp4", "orange")),
-    "action": ("Action", "Hits, lasers, booms and crowd swells for fast cuts.",
-               ["hit", "boom", "laser", "whoosh", "shock-stab", "drum-roll", "riser", "crowd-cheer"],
-               ("broll/action-flash.mp4", "red")),
+    "default": ("Default", "A general set for any talk or story: pops, dings, whooshes, hits and flashes.",
+                ["ding", "pop", "tick", "whoosh", "hit", "riser", "boom", "sparkle", "coin", "cash-register",
+                 "flash-pop", "punch"],
+                ["flash-white", "gold-flash"]),
+    "movie": ("Movie", "Cinematic stingers: risers, booms, bells, sad piano, drum rolls and fight hits.",
+              ["riser", "boom", "bell", "piano-sad", "whoosh", "drum-roll", "sparkle", "shock-stab",
+               "punch", "body-slam", "swoosh-fight"],
+              ["impact-burst", "dark-smoke", "gold-flash"]),
+    "comedy": ("Comedy", "Punchlines: airhorns, boings, sad trombones, record scratches, buzzers and slaps.",
+               ["airhorn", "boing", "sad-trombone", "record-scratch", "pop", "fail-blip", "buzzer", "hit", "punch"],
+               ["flash-white", "speed-lines"]),
+    "action": ("Action", "Punches, kicks, explosions, flashes and speed lines for fast cuts.",
+               ["punch", "kick", "body-slam", "hit", "boom", "laser", "swoosh-fight", "whoosh", "shock-stab",
+                "drum-roll", "riser", "crowd-cheer", "flash-pop"],
+               ["flash-red", "impact-burst", "explosion", "speed-lines"]),
     "tragedy": ("Tragedy", "Slow and heavy: sad piano, heartbeats, bells and a sad trombone.",
                 ["piano-sad", "heartbeat", "bell", "sad-trombone", "whoosh", "fail-blip", "drum-roll"],
-                ("broll/tragedy-fade.mp4", "gray")),
-    "horror": ("Horror", "Stings, heartbeats and tension builds.",
-               ["horror-sting", "heartbeat", "shock-stab", "riser", "tick", "whoosh", "record-scratch"],
-               ("broll/horror-dark.mp4", "purple")),
-    "romance": ("Romance", "Soft bells, sparkles and gentle pops.",
-                ["bell", "sparkle", "pop", "ding", "piano-sad"],
-                ("broll/romance-glow.mp4", "pink")),
-    "sports": ("Sports", "Whistles, crowd cheers, airhorns and level-up stingers.",
-               ["whistle", "crowd-cheer", "airhorn", "buzzer", "level-up", "boom"],
-               ("broll/sports-field.mp4", "green")),
-    "news": ("News", "Alert beeps, ticks and a whoosh for headlines.",
-             ["news-beep", "ding", "tick", "whoosh", "buzzer"],
-             ("broll/news-card.mp4", "blue")),
+                ["dark-smoke"]),
+    "horror": ("Horror", "Stings, heartbeats, tension builds and red flashes.",
+               ["horror-sting", "heartbeat", "shock-stab", "riser", "tick", "whoosh", "record-scratch", "kick"],
+               ["flash-red", "dark-smoke"]),
+    "romance": ("Romance", "Soft bells, sparkles, gentle pops and gold flashes.",
+                ["bell", "sparkle", "pop", "ding", "piano-sad", "flash-pop"],
+                ["gold-flash"]),
+    "sports": ("Sports", "Whistles, crowd cheers, airhorns, level-ups and impacts.",
+               ["whistle", "crowd-cheer", "airhorn", "buzzer", "level-up", "boom", "punch", "body-slam"],
+               ["impact-burst", "flash-white"]),
+    "news": ("News", "Alert beeps, ticks, a whoosh and a flash for headlines.",
+             ["news-beep", "ding", "tick", "whoosh", "buzzer", "flash-pop"],
+             ["flash-white"]),
 }
 
-# Themes that already exist keep their description. These sounds are added to them.
+# Themes that already exist keep their description. These sounds and visuals are added to them.
 EXISTING_EXTRA = {
-    "funny": ["airhorn", "boing", "sad-trombone", "record-scratch", "pop", "buzzer", "coin", "cash-register"],
-    "gaming": ["level-up", "fail-blip", "laser", "coin", "ding", "pop"],
-    "inspirational": ["bell", "sparkle", "riser", "ding"],
-    "podcast-shorts": ["tick", "ding", "pop", "whoosh", "news-beep"],
+    "funny": (["airhorn", "boing", "sad-trombone", "record-scratch", "pop", "buzzer", "coin", "cash-register", "punch"],
+              ["flash-white", "speed-lines"]),
+    "gaming": (["level-up", "fail-blip", "laser", "coin", "ding", "pop", "punch", "kick", "flash-pop"],
+               ["flash-white", "explosion", "speed-lines"]),
+    "inspirational": (["bell", "sparkle", "riser", "ding"], ["gold-flash"]),
+    "podcast-shorts": (["tick", "ding", "pop", "whoosh", "news-beep"], ["flash-white"]),
 }
 
 
@@ -109,11 +131,14 @@ def _make_sound(ff: str, out: Path, expression: str, chain: str, seconds: float)
                     "-ar", "22050", "-ac", "1", str(out)], check=True)
 
 
-def _make_broll(ff: str, out: Path, colour: str) -> None:
+def _make_visual(ff: str, out: Path, source: str) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                    f"color=c={colour}:size=640x360:rate=25:duration=3", "-pix_fmt", "yuv420p",
-                    "-c:v", "libx264", "-preset", "ultrafast", str(out)], check=True)
+    subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", source,
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(out)], check=True)
+
+
+def _visual_entry(rel: str, tags: list[str]) -> dict:
+    return {"file": rel, "kind": "broll", "tags": tags, "license": LICENSE, "source": SOURCE}
 
 
 def _sound_entry(name: str) -> dict:
@@ -122,7 +147,7 @@ def _sound_entry(name: str) -> dict:
 
 
 def _merge(folder: Path, display: str, description: str, sound_names: list[str],
-           broll: tuple[str, str] | None) -> int:
+           visual_names: list[str]) -> int:
     path = folder / "manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     manifest.setdefault("display_name", display)
@@ -130,10 +155,8 @@ def _merge(folder: Path, display: str, description: str, sound_names: list[str],
     entries = {e["file"]: e for e in manifest.get("effects", []) if isinstance(e, dict) and e.get("file")}
     for name in sound_names:
         entries[f"sfx/{name}.wav"] = _sound_entry(name)
-    if broll is not None:
-        rel, _colour = broll
-        entries[rel] = {"file": rel, "kind": "broll", "tags": [rel.split("/")[-1].split("-")[0]],
-                        "license": LICENSE, "source": SOURCE}
+    for name in visual_names:
+        entries[f"broll/{name}.mp4"] = _visual_entry(f"broll/{name}.mp4", VISUALS[name][1])
     manifest["effects"] = list(entries.values())
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return len(entries)
@@ -143,23 +166,23 @@ def main() -> int:
     ff = _ffmpeg()
 
     def build(folder_name: str, display: str, description: str, names: list[str],
-              broll: tuple[str, str] | None) -> None:
+              visuals: list[str]) -> None:
         folder = EFFECTS / folder_name
         for name in names:  # every theme gets its own copy of each sound it lists
             expression, chain, _tags = SOUNDS[name]
             seconds = float(re.search(r"d=([\d.]+)", expression).group(1))  # the length the sound was written for
             _make_sound(ff, folder / "sfx" / f"{name}.wav", expression, chain, seconds)
-        if broll is not None:
-            _make_broll(ff, folder / broll[0], broll[1])
-        count = _merge(folder, display, description, names, broll)
+        for name in visuals:
+            _make_visual(ff, folder / "broll" / f"{name}.mp4", VISUALS[name][0])
+        count = _merge(folder, display, description, names, visuals)
         print(f"{display}: {count} effects in the manifest")
 
-    for key, (display, description, names, broll) in THEMES.items():
-        build(key, display, description, names, broll)
-    for folder_name, names in EXISTING_EXTRA.items():
+    for key, (display, description, names, visuals) in THEMES.items():
+        build(key, display, description, names, visuals)
+    for folder_name, (names, visuals) in EXISTING_EXTRA.items():
         folder = EFFECTS / folder_name
         if folder.is_dir():
-            build(folder_name, folder_name, "", names, None)
+            build(folder_name, folder_name, "", names, visuals)
     return 0
 
 
