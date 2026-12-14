@@ -633,6 +633,40 @@ Worker servers were pointed at the same database after the main server, using th
 
 ---
 
+## 17. Effects library, clip features and disk care
+
+### 17.1 Effects library
+
+- The sound and visual files live in `effects/<theme>/sfx/` and `effects/<theme>/broll/`. Git ignores them (`effects/**/sfx/**`, `effects/**/broll/**`); the manifests (`effects/<theme>/manifest.json`) are committed.
+- To make or refresh the placeholder library, run `python scripts/make_placeholder_effects.py` on the laptop (it needs `imageio_ffmpeg`). The script merges into each manifest, so licensed or Kenney entries stay. Entries with the same file name are replaced.
+- Copy the library to a server (run on the laptop from the repo folder):
+
+  ```
+  tar -cf effects-release.tar effects
+  scp -i C:\Users\hp\.ssh\clipper.pem effects-release.tar ubuntu@SERVER_IP:/tmp/
+  ssh -i C:\Users\hp\.ssh\clipper.pem ubuntu@SERVER_IP "sudo tar -xf /tmp/effects-release.tar -C /opt/clipper && sudo chown -R clipper:clipper /opt/clipper/effects && sudo systemctl restart clipper clipper-worker"
+  ```
+
+- Only the main server needs the restart to rescan: it uploads new effects to S3, and the workers read them from there. The log shows `Effect library: N effects in M themes`.
+- The sounds and visuals are **synthesised placeholders**. Replace any of them with licensed files, keep the `license` and `source` fields in the manifest, then rescan from the Setup page.
+
+### 17.2 Clip options
+
+- Jump cuts, sound hits and emphasis captions are on for new clips. Turn one off in the generate form, or in a clip's "Edit this clip" panel, then press "Apply to this clip".
+- Regenerating keeps the previous render. "Use previous version" swaps back (both files and their settings).
+- Trigger words for sound hits are in `HIT_CATEGORY` in `clipper/clipfx.py`; the emphasis list is `EMPHASIS_WORDS` there too.
+
+### 17.3 Shared link cache
+
+- A link that was downloaded before is reused by any project (YouTube by video ID, direct links by exact URL). The copy is under `media/` in storage, and its transcript is in the `media_cache` table.
+- Signed or expiring URLs get a new ID each time, so they are downloaded again.
+- Nothing deletes these copies yet. Plan a retention rule before the bucket grows.
+
+### 17.4 Disk space on the servers
+
+- Each server has an 8 GB root disk. The S3 download cache is pruned: copies older than 6 hours are deleted before each new download. If a worker still runs out of space, check `sudo du -sh /var/lib/clipper/s3-cache /var/lib/clipper/work`.
+- The main server also holds the Puppeteer install and the OS. Clear the apt cache with `sudo apt-get clean` when it passes 80%.
+
 ## Appendix A: what each setting does
 
 | Setting | Default | Meaning |

@@ -1,6 +1,6 @@
 # AI Clipper: project progress
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## What this is
 
@@ -14,6 +14,7 @@ Work since phase 4 (latest first):
 
 | Commit | Contents |
 |---|---|
+| `60b9e07`, `ab3f1e3` | Flash and fight effects (visuals and punch/kick sounds); jump cuts, sound hits and emphasis captions per clip; previous-version backup; 13 effect themes, 235 effects; shared link cache (`clipper/mediacache.py`); S3 download cache pruned after 6 h (`clipper/storage_s3.py`) |
 | this commit | Mixed clips with a random number of moments per clip (fewest to most); a title and description per clip with a version history (regenerate keeps earlier versions, "Use this" picks one); optional intro and outro videos per user, chosen per project or batch, with defaults in Setup; collapsible sections; guards against zero and impossible moment settings |
 | `d4b8338` | Page and scripts served with `no-cache`; script and style links carry a version taken from the file contents |
 | `ce3417c` | Logo keyed by upload time, so an old logo cannot be shown; the image is served `no-store` |
@@ -161,6 +162,29 @@ Uncommitted: nothing, after the commit that carries this file. `.env` is git-ign
 - Storage: S3 bucket `clipper-904428108851-eu-north-1`, public access blocked. The instance uses role `clipper-server-role` (bucket-only policy). No access keys on the server.
 - Services: `clipper` (web) and `clipper-worker`. Settings: `/etc/clipper/clipper.env`. SSH key: `C:\Users\hp\.ssh\clipper.pem`, user `ubuntu`.
 - Registration is open until the admin has signed up. The first account becomes admin. Set `CLIPPER_ADMIN_EMAIL` to the admin's email and close registration afterward.
+
+## Clip features and the effects library (latest, 2026-12-14)
+
+- **Jump cuts** (`clipper/clipfx.py`, `jump_cut`): pauses longer than 0.4 s are cut from each moment, using the word timings. Parts with no speech are removed. With no word timings, nothing changes. Combined projects keep each part's source.
+- **Sound hits** (`hit_times`, `hit_placements`): trigger words (money/cash, wow/whoa, no/never, bro/dude, punch/kick/hit/fight) play a sound from the clip's theme on that word. Up to 6 per clip, at least 1 s apart, none in the first 0.3 s. The mood-based count from the planning spec is NOT built: the planner does not return a mood.
+- **Emphasis captions** (`is_emphasis`, `_emphasise` in `clipper/media.py`): numbers, ALL-CAPS words and a short key-word list are coloured yellow (`{\c&H00FFFF&}`).
+- **Per-clip options** live in `clips.settings_json` as `jump_cuts`, `sound_hits`, `emphasis`. New clips take them from the project's `extras_json` (default on). They can be set in the generate form and in each clip's "Edit this clip" panel. `POST /api/clips/{id}/regenerate` takes them.
+- **Render path** (`handle_render` in `clipper/pipeline.py`): jump cuts run first, then sound hits are placed on the joined timeline (intro first). `render_mix` now accepts `effects` and passes them to the final pass. A jump cut can leave one part, so the single-cut branch uses that part's start and end.
+- **Previous version**: regenerating first copies the current render to `clips/<pid>/clip_NN.prev.mp4` (storage `copy`, no download). The clip's `settings_json.previous` holds the old settings. `POST /api/clips/{id}/previous` swaps the two files and settings.
+- **Effects library**: `scripts/make_placeholder_effects.py` synthesises every sound with FFmpeg and every visual from FFmpeg sources (`gradients`, `zoneplate`, `testsrc2`, `smptebars`, `rgbtestsrc`, `color`). It MERGES into each `effects/<theme>/manifest.json`, so Kenney entries stay. Current library: 13 themes, 235 effects (172 sounds, 63 visuals). The `sfx/` and `broll/` files are git-ignored: copy the `effects/` folder to each server by hand (tar, scp, extract as `clipper`), then restart the web service so it rescans and uploads to S3. Workers read effects from S3 when they are not on disk.
+- **The sounds and visuals are placeholders.** They are synthesised, not real footage or recordings. Replace them with licensed files for real use (keep the manifest's `license` and `source`).
+- **Shared link cache** (`clipper/mediacache.py`): a link that was downloaded or transcribed before is reused by any project. Keys are the YouTube video ID or the exact URL. Copies live under `media/`, so deleting a project keeps them for others. Signed or expiring URLs have a new ID each time and are not reused. Nothing deletes these copies automatically yet (a decision for the owner).
+- **Disk**: workers have 8 GB root disks. The S3 download cache was filling them (`No space left on device` in renders). `prune_cache` deletes cached copies older than 6 h before each new download.
+- **Tests**: `tests/test_clipfx.py` (10), `tests/test_clipfx_render.py` (real FFmpeg render with a jump cut and a sound), `tests/test_mediacache.py`. Theme-count tests in `tests/test_phase2.py` expect 13.
+- **Not verified**: the web page for the new checkboxes and "Use previous version" (no browser check); whether jump cuts and sound hits trigger on real speech (the live check used a synthetic transcript with no pauses).
+
+## Servers (current)
+
+- Main (website, Google login, YouTube downloads): `13.50.70.141`, private `172.31.42.127`, instance hostname `ip-172-31-42-127`. Elastic IP changed twice today; check the EC2 console before assuming an address.
+- Worker 1: `16.171.206.207` (private `172.31.37.218`). Runs `clipper-worker` only.
+- Worker 2: `51.21.181.234` (private `172.31.42.227`). Runs `clipper-worker` only. Has the `clipper-server-role` IAM role; S3 and the database work from it.
+- Disk: each server has an 8 GB root disk (`/dev/root`). Main was at 80-87% (OS, Puppeteer, caches); worker disks were full before the cache prune.
+- Backups before each deploy: `/home/ubuntu/pre-*` on each server.
 
 ## Lessons from testing
 
