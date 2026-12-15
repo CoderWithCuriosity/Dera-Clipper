@@ -658,6 +658,7 @@ Worker servers were pointed at the same database after the main server, using th
 - Jump cuts, sound hits and emphasis captions are all off by default. Turn any of them on in the generate form, or in a clip's "Edit this clip" panel, then press "Apply to this clip".
 - The same three options are on the "How do you want to make the clips?" card, so "Let the AI do it" can run with or without them. All three are unticked there. "Set it myself" shows the full settings form, which has the same options.
 - Regenerating keeps the previous render. "Use previous version" swaps back (both files and their settings).
+- **Cancel a generation.** While a project is planning or rendering, its progress card has a "Cancel generation" button (`POST /api/projects/{id}/cancel`). It marks the queued and running plan and render jobs as cancelled and removes the clips they made. The project goes back to its clip settings, so you can change them and press Generate again without waiting. A plan that was already running checks before it saves clips, so it cannot start renders after the cancel. A render already in progress may finish its current step, but its result is dropped because its clip is gone.
 - Trigger words for sound hits are in `HIT_CATEGORY` in `clipper/clipfx.py`; the emphasis list is `EMPHASIS_WORDS` there too.
 
 ### 17.3 Shared link cache

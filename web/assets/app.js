@@ -675,9 +675,26 @@
       <p class="small muted">${esc(project.status_message || "")}</p>
       ${videos}
       ${progressBar(project.progress, active)}
+      ${project.status === "planning" || project.status === "rendering"
+        ? `<p><button type="button" class="secondary" id="cancelGen" data-project="${esc(project.id)}">Cancel generation</button></p>` : ""}
       ${project.queue && !project.error ? `<div class="notice">${icon("refresh")}<span><strong>In line${project.queue.ahead ? `: ${project.queue.ahead} ${project.queue.ahead === 1 ? "video" : "videos"} ahead` : ""}.</strong> ${esc(project.queue.reason)}</span></div>` : ""}
       ${project.error ? `<div class="notice error">${icon("alert")}<span>${esc(project.error)}</span></div>` : ""}`;
   }
+
+  // Cancel a generation that was started by mistake. The project goes back to its clip settings
+  // and the progress card redraws on the next poll.
+  document.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest && ev.target.closest("#cancelGen");
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      await api(`/projects/${encodeURIComponent(btn.dataset.project)}/cancel`, { method: "POST" });
+      toast("Generation cancelled. Change the settings and generate again.");
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message || "Could not cancel");
+    }
+  });
 
   async function viewProject(id) {
     setNav("projects");

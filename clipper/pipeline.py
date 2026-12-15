@@ -447,6 +447,42 @@ def _apply_batch_settings(svc: Services, project_id: str) -> None:
         svc.set_project(project_id, status_message=f"Transcript ready. Batch settings were not applied: {exc}")
 
 
+CANCEL_MESSAGE = "Generation cancelled. Change the settings if you like, then generate again."
+
+
+def _plan_cancelled(svc: Services, job: dict) -> bool:
+    """True when the user cancelled this planning job (see cancel_generation). A plan that was
+    already running may have set the status back to planning after the cancel, so the status is
+    put back on the clip settings here, unless another generation has started since."""
+    row = svc.db.one("SELECT status FROM jobs WHERE id = ?", (job["id"],))
+    if row is None or row["status"] != "cancelled":
+        return False
+    project_id = job["project_id"]
+    active = svc.db.one("SELECT 1 AS x FROM jobs WHERE project_id = ? AND type IN ('plan', 'render') "
+                        "AND status IN ('queued', 'running')", (project_id,))
+    current = svc.db.one("SELECT status FROM projects WHERE id = ?", (project_id,))
+    if active is None and current and current["status"] in ("planning", "rendering"):
+        svc.set_project(project_id, status="awaiting_settings", progress=1.0, error=None, status_message=CANCEL_MESSAGE)
+    return True
+
+
+def _drop_clips(svc: Services, clip_ids: list[str]) -> None:
+    if clip_ids:
+        svc.db.run(f"DELETE FROM clips WHERE id IN ({','.join('?' * len(clip_ids))})", tuple(clip_ids))
+
+
+def cancel_generation(svc: Services, project_id: str) -> None:
+    """Stop planning and rendering for a project and put it back on its clip settings.
+    Queued plan and render jobs are marked cancelled, so no worker takes them. A plan that is
+    already running checks before it saves clips, and a render whose clip is gone stops."""
+    svc.db.run(
+        "UPDATE jobs SET status = 'cancelled', updated_at = ? WHERE project_id = ? "
+        "AND type IN ('plan', 'render') AND status IN ('queued', 'running')", (now_iso(), project_id),
+    )
+    svc.db.run("DELETE FROM clips WHERE project_id = ?", (project_id,))
+    svc.set_project(project_id, status="awaiting_settings", progress=1.0, error=None, status_message=CANCEL_MESSAGE)
+
+
 def handle_plan(svc: Services, job: dict) -> None:
     pid = job["project_id"]
     p = _project(svc, pid)
@@ -506,6 +542,8 @@ def handle_plan(svc: Services, job: dict) -> None:
         for m in moments:
             m.effects = []
 
+    if _plan_cancelled(svc, job):
+        return
     svc.db.run("DELETE FROM clips WHERE project_id = ?", (pid,))
     extras = loads(p.get("extras_json"), None) or {}
     settings_snapshot = dumps({
@@ -542,6 +580,9 @@ def handle_plan(svc: Services, job: dict) -> None:
              reason, used, settings_snapshot, dumps(first.effects), segments_json, texts_json, now, now),
         ))
     svc.db.run_many(statements)
+    if _plan_cancelled(svc, job):
+        _drop_clips(svc, clip_ids)
+        return
     message = f"Rendering {len(clip_ids)} clips"
     if quick:
         svc.set_project(pid, clip_count=len(clip_ids))  # the number of highlights found
@@ -622,6 +663,8 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
 
     from .copy import clip_transcript, write_copy
 
+    if _plan_cancelled(svc, job):
+        return
     svc.db.run("DELETE FROM clips WHERE project_id = ?", (pid,))
     extras = loads(p.get("extras_json"), None) or {}
     settings_snapshot = dumps({
@@ -654,6 +697,9 @@ def _plan_combined(svc: Services, job: dict, p: dict, transcript: Transcript, pr
              segments_json, texts_json, now, now),
         ))
     svc.db.run_many(statements)
+    if _plan_cancelled(svc, job):
+        _drop_clips(svc, clip_ids)
+        return
     message = f"Rendering {len(clip_ids)} clips from {count} videos"
     if merged and clips and len({m.source for m in clips[0]}) < count:
         message += ". Some videos had no moment that fit in the joined clip"

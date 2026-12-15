@@ -1169,6 +1169,20 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             raise HTTPException(400, str(exc))
         return _project_view(s, s.db.one("SELECT * FROM projects WHERE id = ?", (project_id,)))
 
+    @app.post("/api/projects/{project_id}/cancel")
+    def cancel(project_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
+        """Stop a generation that is planning or rendering. The clips it made are removed and
+        the project goes back to its clip settings, so the user can generate again."""
+        from .pipeline import cancel_generation
+
+        _owned(s, "projects", project_id, user)
+        working = s.db.one("SELECT 1 AS x FROM jobs WHERE project_id = ? AND type IN ('plan', 'render') "
+                           "AND status IN ('queued', 'running')", (project_id,))
+        if working is None:
+            raise HTTPException(409, "Nothing is being generated for this project")
+        cancel_generation(s, project_id)
+        return _project_view(s, s.db.one("SELECT * FROM projects WHERE id = ?", (project_id,)))
+
     @app.post("/api/projects/{project_id}/retry", status_code=202)
     def retry(project_id: str, user: dict = user_dep, s: Services = svc_dep) -> dict:
         row = _owned(s, "projects", project_id, user)
