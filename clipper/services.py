@@ -199,8 +199,8 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
 
     if opts.get("quick"):
         opts = {**QUICK_OPTIONS, "quick": True, "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
-                "jump_cuts": bool(opts.get("jump_cuts", False)), "sound_hits": bool(opts.get("sound_hits", True)),
-                "emphasis": bool(opts.get("emphasis", True))}
+                "jump_cuts": bool(opts.get("jump_cuts", False)), "sound_hits": bool(opts.get("sound_hits", False)),
+                "emphasis": bool(opts.get("emphasis", False))}
 
     owner = svc.db.one("SELECT * FROM users WHERE id = ?", (project["user_id"],))
     if owner is None:
@@ -272,8 +272,8 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
                            "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
                            "merge_all": bool(opts.get("merge_all", True)), "quick": bool(opts.get("quick")),
                            "jump_cuts": bool(opts.get("jump_cuts", False)),
-                           "sound_hits": bool(opts.get("sound_hits", True)),
-                           "emphasis": bool(opts.get("emphasis", True))}),
+                           "sound_hits": bool(opts.get("sound_hits", False)),
+                           "emphasis": bool(opts.get("emphasis", False))}),
         error=None, status="planning", status_message="Queued for planning", progress=0.0,
     )
     svc.queue.enqueue(project["user_id"], project["id"], "plan")

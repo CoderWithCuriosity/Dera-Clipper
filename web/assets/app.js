@@ -747,8 +747,8 @@
           <p class="field-hint">Let the AI do it: it finds every highlight and sets everything for you. Each clip is as long as its moment needs, up to 2:59. Set it myself: you choose the clip length, the number of clips, the style, the captions and the logo.</p></div>
           <div class="toggle-row" style="margin:6px 0">
             <label class="check"><input id="qk_jump" type="checkbox"> Cut out pauses longer than 0.4 seconds</label>
-            <label class="check"><input id="qk_hits" type="checkbox" checked> Sound on words like money, wow, no, bro</label>
-            <label class="check"><input id="qk_emph" type="checkbox" checked> Highlight numbers and key words in captions</label>
+            <label class="check"><input id="qk_hits" type="checkbox"> Sound on words like money, wow, no, bro</label>
+            <label class="check"><input id="qk_emph" type="checkbox"> Highlight numbers and key words in captions</label>
           </div>
           <div class="choice-grid">
             <button type="button" class="choice" id="quickBtn" ${active ? "disabled" : ""}>${icon("sparkle", "i-lg")}<strong>Let the AI do it</strong><span>Every highlight, in the order they happen, each as long as it needs (up to 2:59), with captions.</span></button>
@@ -784,8 +784,8 @@
           </div>
           <div class="toggle-row">
             <label class="check"><input id="jump_cuts" type="checkbox" ${cur.jump_cuts === true ? "checked" : ""}> Cut out pauses longer than 0.4 seconds</label>
-            <label class="check"><input id="sound_hits" type="checkbox" ${cur.sound_hits !== false ? "checked" : ""}> Sound on words like money, wow, no, bro</label>
-            <label class="check"><input id="emphasis" type="checkbox" ${cur.emphasis !== false ? "checked" : ""}> Highlight numbers and key words in captions</label>
+            <label class="check"><input id="sound_hits" type="checkbox" ${cur.sound_hits === true ? "checked" : ""}> Sound on words like money, wow, no, bro</label>
+            <label class="check"><input id="emphasis" type="checkbox" ${cur.emphasis === true ? "checked" : ""}> Highlight numbers and key words in captions</label>
           </div>
           ${logoBlock("g", logoCfg, logoRes.logo, "#orientation")}
           ${bumperChecks("g", extrasCfg, brandRes.branding)}
