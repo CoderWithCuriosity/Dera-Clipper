@@ -745,6 +745,11 @@
         <section class="card stack" id="modeChoice">
           <div><h2 style="margin:0">How do you want to make the clips?</h2>
           <p class="field-hint">Let the AI do it: it finds every highlight and sets everything for you. Each clip is as long as its moment needs, up to 2:59. Set it myself: you choose the clip length, the number of clips, the style, the captions and the logo.</p></div>
+          <div class="toggle-row" style="margin:6px 0">
+            <label class="check"><input id="qk_jump" type="checkbox" checked> Cut out pauses longer than 0.4 seconds</label>
+            <label class="check"><input id="qk_hits" type="checkbox" checked> Sound on words like money, wow, no, bro</label>
+            <label class="check"><input id="qk_emph" type="checkbox" checked> Highlight numbers and key words in captions</label>
+          </div>
           <div class="choice-grid">
             <button type="button" class="choice" id="quickBtn" ${active ? "disabled" : ""}>${icon("sparkle", "i-lg")}<strong>Let the AI do it</strong><span>Every highlight, in the order they happen, each as long as it needs (up to 2:59), with captions.</span></button>
             <button type="button" class="choice" id="customBtn">${icon("sliders", "i-lg")}<strong>Set it myself</strong><span>Choose the length, the number of clips, the moments per clip, the style and the logo.</span></button>
@@ -958,6 +963,9 @@
           try {
             await api(`/projects/${encodeURIComponent(id)}/generate`, { method: "POST", json: {
               quick: true, theme: "Highlights", clip_length: 179, clip_count: 20,
+              jump_cuts: document.getElementById("qk_jump").checked,
+              sound_hits: document.getElementById("qk_hits").checked,
+              emphasis: document.getElementById("qk_emph").checked,
             }});
             toast("The AI is finding every highlight");
             render();
@@ -966,6 +974,7 @@
         const customBtn = document.getElementById("customBtn");
         if (customBtn) customBtn.addEventListener("click", () => {
           try { localStorage.setItem(`clipper-mode-${id}`, "custom"); } catch (_) { /* private browsing */ }
+          lastSig = null;  // force a full redraw, so the settings form replaces the choice
           render();
         });
         document.getElementById("genForm").addEventListener("submit", async (ev) => {

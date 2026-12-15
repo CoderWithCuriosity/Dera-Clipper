@@ -656,6 +656,7 @@ Worker servers were pointed at the same database after the main server, using th
 ### 17.2 Clip options
 
 - Jump cuts, sound hits and emphasis captions are on for new clips. Turn one off in the generate form, or in a clip's "Edit this clip" panel, then press "Apply to this clip".
+- The same three options are on the "How do you want to make the clips?" card, so "Let the AI do it" can run without jump cuts, sound hits or emphasis. "Set it myself" shows the full settings form, which has the same options.
 - Regenerating keeps the previous render. "Use previous version" swaps back (both files and their settings).
 - Trigger words for sound hits are in `HIT_CATEGORY` in `clipper/clipfx.py`; the emphasis list is `EMPHASIS_WORDS` there too.
 

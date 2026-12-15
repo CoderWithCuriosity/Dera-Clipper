@@ -198,7 +198,9 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
     from . import libraries
 
     if opts.get("quick"):
-        opts = {**QUICK_OPTIONS, "quick": True, "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro"))}
+        opts = {**QUICK_OPTIONS, "quick": True, "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
+                "jump_cuts": bool(opts.get("jump_cuts", True)), "sound_hits": bool(opts.get("sound_hits", True)),
+                "emphasis": bool(opts.get("emphasis", True))}
 
     owner = svc.db.one("SELECT * FROM users WHERE id = ?", (project["user_id"],))
     if owner is None:
