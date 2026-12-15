@@ -199,7 +199,7 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
 
     if opts.get("quick"):
         opts = {**QUICK_OPTIONS, "quick": True, "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
-                "jump_cuts": bool(opts.get("jump_cuts", True)), "sound_hits": bool(opts.get("sound_hits", True)),
+                "jump_cuts": bool(opts.get("jump_cuts", False)), "sound_hits": bool(opts.get("sound_hits", True)),
                 "emphasis": bool(opts.get("emphasis", True))}
 
     owner = svc.db.one("SELECT * FROM users WHERE id = ?", (project["user_id"],))
@@ -271,7 +271,7 @@ def start_generation(svc: "Services", project: dict, opts: dict) -> None:
         extras_json=dumps({**(loads(project.get("extras_json"), None) or {}),
                            "intro": bool(opts.get("intro")), "outro": bool(opts.get("outro")),
                            "merge_all": bool(opts.get("merge_all", True)), "quick": bool(opts.get("quick")),
-                           "jump_cuts": bool(opts.get("jump_cuts", True)),
+                           "jump_cuts": bool(opts.get("jump_cuts", False)),
                            "sound_hits": bool(opts.get("sound_hits", True)),
                            "emphasis": bool(opts.get("emphasis", True))}),
         error=None, status="planning", status_message="Queued for planning", progress=0.0,

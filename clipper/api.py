@@ -99,7 +99,7 @@ class GenerateBody(BaseModel):
     outro: bool = False
     merge_all: bool = True  # combined projects: the first clip joins every video
     quick: bool = False  # the AI chooses every highlight and all settings
-    jump_cuts: bool = True  # cut out pauses longer than 0.4 seconds
+    jump_cuts: bool = False  # cut out pauses longer than 0.4 seconds (off unless asked for)
     sound_hits: bool = True  # a theme sound on trigger words such as money, wow, no, bro
     emphasis: bool = True  # colour numbers, ALL-CAPS words and key words in captions
 

@@ -787,8 +787,8 @@ def handle_render(svc: Services, job: dict) -> None:
 
 
 def clip_extras(extras: dict) -> dict:
-    """Jump cuts, sound hits and emphasis captions: on for new clips unless the project turned them off."""
-    return {"jump_cuts": bool(extras.get("jump_cuts", True)), "sound_hits": bool(extras.get("sound_hits", True)),
+    """Jump cuts are off unless the project turned them on. Sound hits and emphasis captions are on unless turned off."""
+    return {"jump_cuts": bool(extras.get("jump_cuts", False)), "sound_hits": bool(extras.get("sound_hits", True)),
             "emphasis": bool(extras.get("emphasis", True))}
 
 

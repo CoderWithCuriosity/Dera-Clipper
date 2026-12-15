@@ -746,7 +746,7 @@
           <div><h2 style="margin:0">How do you want to make the clips?</h2>
           <p class="field-hint">Let the AI do it: it finds every highlight and sets everything for you. Each clip is as long as its moment needs, up to 2:59. Set it myself: you choose the clip length, the number of clips, the style, the captions and the logo.</p></div>
           <div class="toggle-row" style="margin:6px 0">
-            <label class="check"><input id="qk_jump" type="checkbox" checked> Cut out pauses longer than 0.4 seconds</label>
+            <label class="check"><input id="qk_jump" type="checkbox"> Cut out pauses longer than 0.4 seconds</label>
             <label class="check"><input id="qk_hits" type="checkbox" checked> Sound on words like money, wow, no, bro</label>
             <label class="check"><input id="qk_emph" type="checkbox" checked> Highlight numbers and key words in captions</label>
           </div>
@@ -783,7 +783,7 @@
             <label class="check"><input id="effects" type="checkbox" ${cur.effects ? "checked" : ""}> Add sound effects and B-roll</label>
           </div>
           <div class="toggle-row">
-            <label class="check"><input id="jump_cuts" type="checkbox" ${cur.jump_cuts !== false ? "checked" : ""}> Cut out pauses longer than 0.4 seconds</label>
+            <label class="check"><input id="jump_cuts" type="checkbox" ${cur.jump_cuts === true ? "checked" : ""}> Cut out pauses longer than 0.4 seconds</label>
             <label class="check"><input id="sound_hits" type="checkbox" ${cur.sound_hits !== false ? "checked" : ""}> Sound on words like money, wow, no, bro</label>
             <label class="check"><input id="emphasis" type="checkbox" ${cur.emphasis !== false ? "checked" : ""}> Highlight numbers and key words in captions</label>
           </div>
