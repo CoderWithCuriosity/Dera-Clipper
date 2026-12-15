@@ -74,6 +74,11 @@ SOUNDS = {
     "cartoon-slide": ("aevalsrc=0.4*sin(2*PI*(300+900*t)*t):d=0.6", "afade=t=out:st=0.4:d=0.2", ["funny", "silly", "whistle"]),
     "camera-shutter": ("anoisesrc=d=0.12:c=white:a=0.8", "highpass=f=2000,afade=t=out:st=0.02:d=0.1", ["reveal", "news", "pop"]),
     "drum-hit": ("aevalsrc=0.8*sin(2*PI*90*t)*exp(-15*t):d=0.4", "", ["impact", "punch", "beat"]),
+    "power-chord": ("aevalsrc=0.25*(sin(2*PI*110*t)+sin(2*PI*165*t)+sin(2*PI*220*t))*exp(-1.2*t):d=2.0", "", ["motivate", "power", "build"]),
+    "triumph-horn": ("aevalsrc=0.25*(sin(2*PI*262*t)+sin(2*PI*330*t)+sin(2*PI*392*t))*min(1\\,t*6)*exp(-0.8*t):d=2.2", "afade=t=out:st=1.7:d=0.5", ["motivate", "win", "triumph"]),
+    "rise-up": ("aevalsrc=0.4*sin(2*PI*(220*t+500*t*t/2)):d=2.5", "afade=t=in:d=2.0,afade=t=out:st=2.3:d=0.2", ["motivate", "build", "rise"]),
+    "heart-fast": ("aevalsrc=0.9*sin(2*PI*70*t)*exp(-10*t)*lt(mod(t\\,0.45)\\,0.2):d=2.0", "", ["motivate", "heart", "tension"]),
+    "bright-ding": ("aevalsrc=0.5*sin(2*PI*1568*t)*exp(-4*t)+0.25*sin(2*PI*3136*t)*exp(-7*t):d=1.5", "", ["motivate", "reveal", "hope"]),
 }
 
 # Visual effects (B-roll). Each: (file name, FFmpeg video source, tags, colour for a fallback label).
@@ -94,6 +99,9 @@ VISUALS = {
     "spiral": ("zoneplate=s=640x360:d=2.5,hue=s=1.5", ["romance", "movie", "reveal"]),
     "smpte-bars": ("smptebars=s=640x360:d=2", ["news", "tech", "retro"]),
     "rgb-test": ("rgbtestsrc=s=640x360:d=2", ["gaming", "glitch", "retro"]),
+    "sunrise": ("gradients=s=640x360:d=2.5:speed=0.05:c0=orange:c1=yellow:c2=white", ["motivate", "hope", "sunrise"]),
+    "dawn-sky": ("gradients=s=640x360:d=2.5:speed=0.03:c0=blue:c1=orange:c2=black", ["motivate", "dawn", "goal"]),
+    "spotlight": ("color=c=white:s=640x360:r=25:d=2,fade=t=in:st=0:d=0.6,fade=t=out:st=1.2:d=0.8", ["motivate", "reveal", "focus"]),
 }
 
 # Themes: display name, description, the sounds to make, and one colour B-roll clip.
@@ -128,6 +136,10 @@ THEMES = {
                ["whistle", "crowd-cheer", "airhorn", "buzzer", "level-up", "boom", "punch", "body-slam",
                 "applause", "clap", "siren", "drum-hit", "camera-shutter"],
                ["impact-burst", "flash-white", "smpte-bars", "speed-lines"]),
+    "motivational": ("Motivational", "Rising builds, triumphant horns, power chords, sunrises and spotlights for motivation.",
+                     ["power-chord", "triumph-horn", "rise-up", "heart-fast", "bright-ding", "riser", "gong", "cymbal",
+                      "applause", "bell", "sparkle", "whoosh", "boom", "bass-drop", "level-up"],
+                     ["sunrise", "dawn-sky", "spotlight", "gold-flash", "lightning"]),
     "news": ("News", "Alert beeps, ticks, a whoosh and a flash for headlines.",
              ["news-beep", "ding", "tick", "whoosh", "buzzer", "flash-pop", "camera-shutter", "sci-fi-beep"],
              ["flash-white", "smpte-bars", "blue-glow"]),
@@ -141,8 +153,8 @@ EXISTING_EXTRA = {
     "gaming": (["level-up", "fail-blip", "laser", "coin", "ding", "pop", "punch", "kick", "flash-pop",
                 "sci-fi-beep", "zap", "gunshot", "bass-drop"],
                ["flash-white", "explosion", "speed-lines", "glitch", "rgb-test", "fire-glow"]),
-    "inspirational": (["bell", "sparkle", "riser", "ding", "gong", "cymbal", "rain"],
-                      ["gold-flash", "blue-glow", "lightning"]),
+    "inspirational": (["bell", "sparkle", "riser", "ding", "gong", "cymbal", "rain", "power-chord", "rise-up", "bright-ding"],
+                      ["gold-flash", "blue-glow", "lightning", "sunrise", "dawn-sky"]),
     "podcast-shorts": (["tick", "ding", "pop", "whoosh", "news-beep", "camera-shutter", "clap"],
                        ["flash-white", "smpte-bars"]),
 }

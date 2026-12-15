@@ -62,7 +62,7 @@ def _seed_theme_folder(root: Path, name: str, effects_list: list, manifest_extra
 
 def test_default_library_scans_with_no_warnings(svc):
     summary = effects.rescan(svc)
-    assert summary["themes"] == 13
+    assert summary["themes"] == 14
     assert summary["effects"] >= 9
     assert summary["warnings"] == []
     assert "Funny" in effects.list_themes(svc)
@@ -263,7 +263,7 @@ def test_effects_endpoints(client):
     names = [t["name"] for t in listing["themes"]]
     assert "Funny" in names and "Gaming" in names
     rescan = client.post("/api/effects/rescan").json()
-    assert rescan["themes"] == 13 and rescan["warnings"] == []
+    assert rescan["themes"] == 14 and rescan["warnings"] == []
 
 
 def test_provider_presets_include_anthropic_and_transcription(client):

@@ -647,6 +647,9 @@ Worker servers were pointed at the same database after the main server, using th
   ssh -i C:\Users\hp\.ssh\clipper.pem ubuntu@SERVER_IP "sudo tar -xf /tmp/effects-release.tar -C /opt/clipper && sudo chown -R clipper:clipper /opt/clipper/effects && sudo systemctl restart clipper clipper-worker"
   ```
 
+- **Every machine needs the whole `effects/` folder**, including the laptop. The app lists a theme from its `manifest.json` alone, so a machine with only the manifests still shows every theme. The sound and visual files are needed to play them: a missing file shows in the rescan warnings as "missing on disk" and is skipped.
+- **Fetching the files on a new computer:** copy the `effects/` folder from the repo (or from another machine), or run `python scripts/make_placeholder_effects.py` in the repo to make them again. Then rescan from Setup. Copying the folder is faster and keeps any licensed files you have added.
+- **Laptop (this project folder):** keep `effects/` identical to the repo copy. Copy the whole folder with `xcopy /E /I /Y effects "C:\Users\hp\Desktop\ai clipper\clipper-ec2\effects"` (run from the repo folder), then open Setup and click "Rescan library".
 - Only the main server needs the restart to rescan: it uploads new effects to S3, and the workers read them from there. The log shows `Effect library: N effects in M themes`.
 - The sounds and visuals are **synthesised placeholders**. Replace any of them with licensed files, keep the `license` and `source` fields in the manifest, then rescan from the Setup page.
 
