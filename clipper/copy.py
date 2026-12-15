@@ -4,6 +4,8 @@ new one never removes an earlier one."""
 from __future__ import annotations
 
 import logging
+import re
+from collections import Counter
 from typing import Callable, Optional
 
 from .llm import InvalidOutput, LLMProvider, run_with_fallback
@@ -13,10 +15,43 @@ log = logging.getLogger("clipper.copy")
 MAX_TRANSCRIPT_CHARS = 1500
 TITLE_MAX = 70
 DESCRIPTION_MAX = 220
-SYSTEM_PROMPT = """You write a title and a short description for a short video clip.
+HASHTAGS_MAX = 8
+HASHTAG_MAX_CHARS = 30
+# Common words that make poor hashtags when the model is not available.
+STOPWORDS = frozenset("""
+about also because been being cant dont from going gonna have here into isnt its just know like
+more much only over really right some than that thats their them then there they this those very
+were what when where which will with would could should your yeah okay
+""".split())
+SYSTEM_PROMPT = """You write a title, a short description and hashtags for a short video clip.
 Reply with one JSON object and nothing else:
-{"title": "<under 70 characters>", "description": "<one or two short sentences>"}
+{"title": "<under 70 characters>", "description": "<one or two short sentences>", "hashtags": ["<5 to 8 tags, one word each, no # sign>"]}
 Use only what the transcript says. Do not invent facts."""
+
+
+def clean_hashtags(value) -> list[str]:
+    """Hashtags without the # sign: letters and digits only, no repeats (ignoring case),
+    at most HASHTAGS_MAX. Accepts a list or a string of tags separated by spaces or commas."""
+    if isinstance(value, str):
+        value = value.replace(",", " ").split()
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in value:
+        tag = "".join(ch for ch in str(raw).lstrip("#") if ch.isalnum())[:HASHTAG_MAX_CHARS]
+        if tag and tag.lower() not in seen:
+            seen.add(tag.lower())
+            out.append(tag)
+        if len(out) == HASHTAGS_MAX:
+            break
+    return out
+
+
+def _hashtags_from(text: str) -> list[str]:
+    """Words from the clip that appear most often, skipping common words."""
+    words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z]{3,}", text.replace("'", ""))]
+    return clean_hashtags([w for w, _ in Counter(w for w in words if w not in STOPWORDS).most_common(HASHTAGS_MAX)])
 
 
 def clip_transcript(segments: list[dict], parts: list[tuple[float, float]]) -> str:
@@ -57,11 +92,12 @@ def heuristic_copy(text: str, variant: int = 0) -> dict:
     sentence, so asking again gives a different suggestion."""
     sentences = _sentences(text)
     if not sentences:
-        return {"title": "Clip", "description": "", "source": "heuristic"}
+        return {"title": "Clip", "description": "", "hashtags": [], "source": "heuristic"}
     pick = variant % len(sentences)
     title = _shorten(sentences[pick], TITLE_MAX)
-    description = _shorten(" ".join(sentences[pick:pick + 2]), DESCRIPTION_MAX)
-    return {"title": title, "description": description, "source": "heuristic"}
+    window = " ".join(sentences[pick:pick + 2])
+    description = _shorten(window, DESCRIPTION_MAX)
+    return {"title": title, "description": description, "hashtags": _hashtags_from(window), "source": "heuristic"}
 
 
 def _validate(obj: dict) -> dict:
@@ -69,7 +105,7 @@ def _validate(obj: dict) -> dict:
     description = str(obj.get("description", "")).strip()[:400]
     if not title:
         raise InvalidOutput("the title is empty")
-    return {"title": title, "description": description}
+    return {"title": title, "description": description, "hashtags": clean_hashtags(obj.get("hashtags", []))}
 
 
 def write_copy(
@@ -81,7 +117,7 @@ def write_copy(
 ) -> dict:
     """A new title and description. Falls back to the clip's own words when no model answers."""
     if not text.strip():
-        return {"title": "Clip", "description": "", "source": "heuristic"}
+        return {"title": "Clip", "description": "", "hashtags": [], "source": "heuristic"}
     if providers:
         try:
             result, name = run_with_fallback(
@@ -111,5 +147,5 @@ def load_copies(raw: Optional[str]) -> dict:
 def current_copy(raw: Optional[str]) -> dict:
     data = load_copies(raw)
     if not data["versions"]:
-        return {"title": "", "description": "", "source": None}
+        return {"title": "", "description": "", "hashtags": [], "source": None}
     return data["versions"][data["active"]]

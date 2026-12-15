@@ -681,6 +681,18 @@
       ${project.error ? `<div class="notice error">${icon("alert")}<span>${esc(project.error)}</span></div>` : ""}`;
   }
 
+  // Copy a clip's hashtags to the clipboard. They are kept apart from the title and description.
+  document.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest && ev.target.closest("[data-copy-tags]");
+    if (!btn) return;
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copyTags);
+      toast("Hashtags copied");
+    } catch (err) {
+      toast("Could not copy. Select the hashtags and copy them by hand");
+    }
+  });
+
   // Cancel a generation that was started by mistake. The project goes back to its clip settings
   // and the progress card redraws on the next poll.
   document.addEventListener("click", async (ev) => {
@@ -855,13 +867,19 @@
             <div class="copy-block">
               <h3 class="copy-title">${esc(c.title || "Untitled clip")}</h3>
               <p class="small">${esc(c.description || "")}</p>
-              <details class="fold"><summary>Title and description · ${(c.copies || []).length} saved ${(c.copies || []).length === 1 ? "version" : "versions"}</summary>
+              ${(c.hashtags || []).length ? `<div class="hashtags-section" style="margin-top:10px">
+                <p class="tiny muted" style="margin:0 0 4px">Hashtags</p>
+                <p class="small" style="margin:0 0 6px">${c.hashtags.map((t) => `<span class="tag accent">#${esc(t)}</span>`).join(" ")}</p>
+                <button type="button" class="secondary sm" data-copy-tags="${esc(c.hashtags.map((t) => "#" + t).join(" "))}">${icon("copy")} Copy hashtags</button>
+              </div>` : ""}
+              <details class="fold"><summary>Title, description and hashtags · ${(c.copies || []).length} saved ${(c.copies || []).length === 1 ? "version" : "versions"}</summary>
                 <div class="copy-tools">
                   <div><button class="secondary sm" data-copy-regen="${esc(c.id)}" ${active ? "disabled" : ""}>${icon("refresh")} Write a new one</button>
                     <span class="small muted">Earlier versions are kept.</span></div>
                   <ol class="copy-history">${(c.copies || []).map((v, i) => `
                     <li class="${i === c.active_copy ? "on" : ""}"><div><strong>${esc(v.title)}</strong>
                       <div class="small">${esc(v.description || "")}</div>
+                      ${(v.hashtags || []).length ? `<div class="tiny">${v.hashtags.map((t) => `#${esc(t)}`).join(" ")}</div>` : ""}
                       <div class="tiny muted">${i === c.active_copy ? "In use" : `Version ${i + 1}`}${v.source ? ` · ${esc(v.source)}` : ""}</div></div>
                       ${i === c.active_copy ? "" : `<button class="secondary sm" data-copy-select="${esc(c.id)}" data-index="${i}">Use this</button>`}</li>`).join("")}
                   </ol>

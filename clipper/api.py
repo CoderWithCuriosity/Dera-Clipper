@@ -2034,7 +2034,7 @@ def _branding_view(svc: Services, user_id: str) -> dict:
 def _clip_copy_view(data: dict) -> dict:
     current = data["versions"][data["active"]] if data["versions"] else {"title": "", "description": ""}
     return {"title": current.get("title", ""), "description": current.get("description", ""),
-            "copy_source": current.get("source"), "copies": data["versions"], "active_copy": data["active"]}
+            "hashtags": current.get("hashtags", []), "copy_source": current.get("source"), "copies": data["versions"], "active_copy": data["active"]}
 
 
 def _store_logo_image(s: Services, file: UploadFile, key: str) -> str:
