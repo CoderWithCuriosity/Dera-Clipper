@@ -1876,12 +1876,12 @@
 
     const providerRows = providers.providers.map((p) => `
       <tr>
-        <td class="mono">${esc(p.priority)}</td>
-        <td><strong>${esc(p.name)}</strong><div class="sub">${p.kind === "transcription" ? "Transcription" : "Language model"} · ${esc(p.preset_label)} · ${esc(p.model)}</div>
+        <td class="mono" data-label="Priority">${esc(p.priority)}</td>
+        <td data-label="Provider"><strong>${esc(p.name)}</strong><div class="sub">${p.kind === "transcription" ? "Transcription" : "Language model"} · ${esc(p.preset_label)} · ${esc(p.model)}</div>
           ${p.key_hint ? `<div class="sub">Key ${esc(p.key_hint)}</div>` : ""}</td>
-        <td><span class="badge ${p.enabled ? "ok" : ""}">${p.enabled ? "On" : "Off"}</span></td>
-        <td>${p.last_test_ok === null ? `<span class="badge">Not tested</span>` : p.last_test_ok ? `<span class="badge ok">Connected</span>` : `<span class="badge bad">${esc(p.last_test_error || "Failed")}</span>`}</td>
-        <td class="small">Today: ${p.usage_today.requests} requests, ${p.usage_today.tokens} tokens${p.usage_today.failures ? `, <span style="color:var(--danger)">${p.usage_today.failures} failures</span>` : ""}
+        <td data-label="State"><span class="badge ${p.enabled ? "ok" : ""}">${p.enabled ? "On" : "Off"}</span></td>
+        <td data-label="Test">${p.last_test_ok === null ? `<span class="badge">Not tested</span>` : p.last_test_ok ? `<span class="badge ok">Connected</span>` : `<span class="badge bad">${esc(p.last_test_error || "Failed")}</span>`}</td>
+        <td class="small" data-label="Usage">Today: ${p.usage_today.requests} requests, ${p.usage_today.tokens} tokens${p.usage_today.failures ? `, <span style="color:var(--danger)">${p.usage_today.failures} failures</span>` : ""}
           ${rateText(p.last_rate_limit)}
           ${p.docs_url ? `<div><a href="${esc(p.docs_url)}" target="_blank" rel="noopener">Free-tier limits</a></div>` : ""}</td>
         <td><div class="row" style="gap:6px">
@@ -1891,8 +1891,8 @@
       </tr>`).join("");
 
     const modelRows = models.models.map((m) => `
-      <tr><td><strong>${esc(m.name)}</strong>${m.name === models.active ? ` <span class="tag accent">active</span>` : ""}</td>
-        <td>${m.downloaded ? `<span class="badge ok">Downloaded</span>` : `<span class="badge">Not downloaded</span>`}</td>
+      <tr><td data-label="Model"><strong>${esc(m.name)}</strong>${m.name === models.active ? ` <span class="tag accent">active</span>` : ""}</td>
+        <td data-label="Status">${m.downloaded ? `<span class="badge ok">Downloaded</span>` : `<span class="badge">Not downloaded</span>`}</td>
         <td class="small muted">${m.slow_on_cpu ? "Slow on CPU" : ""}</td>
         <td>${m.downloaded ? "" : `<button class="secondary sm" data-model="${esc(m.name)}">${icon("download")} Download</button>`}</td></tr>`).join("");
 
@@ -2178,12 +2178,12 @@
         <div class="card-head"><div class="row"><div class="bubble">${icon("users")}</div><div><h2>Users</h2></div></div></div>
         <div class="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Projects</th><th>Status</th><th></th></tr></thead><tbody>
           ${users.users.map((u) => `<tr>
-            <td>${esc(u.email)}</td>
-            <td><select data-role="${esc(u.id)}" style="width:auto;padding:7px 10px">
+            <td data-label="Email" style="word-break:break-all">${esc(u.email)}</td>
+            <td data-label="Role"><select data-role="${esc(u.id)}" style="width:auto;padding:7px 10px">
               <option value="user" ${u.role === "user" ? "selected" : ""}>User</option>
               <option value="admin" ${u.role === "admin" ? "selected" : ""}>Admin</option></select></td>
-            <td class="mono">${esc(u.projects)}</td>
-            <td><span class="badge ${u.disabled ? "bad" : "ok"}">${u.disabled ? "Disabled" : "Active"}</span></td>
+            <td class="mono" data-label="Projects">${esc(u.projects)}</td>
+            <td data-label="Status"><span class="badge ${u.disabled ? "bad" : "ok"}">${u.disabled ? "Disabled" : "Active"}</span></td>
             <td class="row" style="gap:8px;flex-wrap:wrap">${u.role === "user" && !u.disabled && u.id !== session.user.id ? `<button class="secondary sm" data-view="${esc(u.id)}">View as</button>` : ""}
               <button class="secondary sm" data-disable="${esc(u.id)}" data-state="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button></td>
           </tr>`).join("")}

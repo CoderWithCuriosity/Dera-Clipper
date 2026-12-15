@@ -14,6 +14,7 @@ Work since phase 4 (latest first):
 
 | Commit | Contents |
 |---|---|
+| this commit | Phone layout: tables become stacked cards under 720px with labelled fields, so the admin Users table's View as and Disable buttons are on screen (`web/assets/app.css`, `data-label` on table cells in `web/assets/app.js`). Checked at 390px with a headless browser on every page |
 | this commit | Hashtags as their own section in each clip's copy, with a "Copy hashtags" button |
 | `1381603` | Cancel a generation that is planning or rendering (`POST /api/projects/{id}/cancel`, "Cancel generation" button); the project returns to its clip settings so it can be generated again |
 | `af9fdb1`, `810d822` | Sound hits and emphasis captions off by default (then jump cuts off by default, `810d822`) |

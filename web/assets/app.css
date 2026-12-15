@@ -307,6 +307,20 @@ th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; colo
 tr:last-child td { border-bottom: 0; }
 td .sub { color: var(--muted); font-size: 0.8rem; }
 
+/* On a phone each table row becomes a stacked card with its label above each value, so every
+   value and button stays on screen instead of being cut off at the right edge. */
+@media (max-width: 720px) {
+  .table-wrap { overflow: visible; border: 0; }
+  .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: block; width: 100%; }
+  .table-wrap thead { display: none; }
+  .table-wrap tr { padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+  .table-wrap tr:last-child td { border-bottom: 0; }
+  .table-wrap td { border: 0; padding: 5px 0; }
+  .table-wrap td[data-label]::before { content: attr(data-label); display: block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 2px; }
+  .table-wrap td .row { flex-wrap: wrap; }
+  .table-wrap td .row > button { flex: 1 1 auto; }
+}
+
 /* -- clips -------------------------------------------------------------------------------- */
 .clip-list { display: grid; gap: 18px; }
 .clip { display: grid; gap: 20px; grid-template-columns: minmax(200px, 300px) 1fr; padding: 18px; }
