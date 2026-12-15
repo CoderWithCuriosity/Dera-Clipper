@@ -2158,6 +2158,15 @@
           <button id="wmBtn" class="secondary">${wmOn ? "Turn off watermark covers" : "Turn on watermark covers"}</button></div>
       </section>
       <section class="card stack" style="margin-top:18px">
+        <div class="card-head"><div class="row"><div class="bubble">${icon("key")}</div><div><h2>Change a user's password</h2><div class="desc">Set a new password for a user. They are signed out everywhere. At least 10 characters. To change your own password, use <a href="#/account">Account</a>.</div></div></div></div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <select id="pwUser" style="width:auto;min-width:220px">${users.users.filter((u) => u.role !== "admin" && u.id !== session.user.id)
+            .map((u) => `<option value="${esc(u.id)}">${esc(u.email)}</option>`).join("") || "<option value=''>No other users</option>"}</select>
+          <input id="pwNew" type="password" autocomplete="new-password" placeholder="New password" style="width:auto;min-width:220px">
+          <button id="pwResetBtn">Change password</button>
+        </div>
+      </section>
+      <section class="card stack" style="margin-top:18px">
         <div class="card-head"><div class="row"><div class="bubble">${icon("key")}</div><div><h2>Recent admin actions</h2><div class="desc">Who viewed which account, role changes, and sign-up switches.</div></div></div></div>
         <ul style="list-style:none;margin:0;padding:0">${audit.events.map((e) => `<li class="small" style="padding:8px 0;border-bottom:1px solid var(--border)"><span class="muted">${esc(e.created_at)}</span> · ${esc(e.actor_email || "")} · <strong>${esc(e.action.replace(/_/g, " "))}</strong>${e.target_email ? " · " + esc(e.target_email) : ""}${e.detail ? " · " + esc(e.detail) : ""}</li>`).join("") || "<li class='muted'>Nothing yet.</li>"}</ul>
       </section>
@@ -2175,6 +2184,19 @@
       try { await api(`/admin/users/${encodeURIComponent(btn.dataset.disable)}`, { method: "PATCH", json: { disabled: btn.dataset.state === "1" } }); viewAdmin(); }
       catch (err) { toast(err.message); }
     }));
+    document.getElementById("pwResetBtn")?.addEventListener("click", async () => {
+      const uid = document.getElementById("pwUser").value;
+      const pw = document.getElementById("pwNew").value;
+      if (!uid) { toast("Choose a user"); return; }
+      const btn = document.getElementById("pwResetBtn");
+      btn.disabled = true;
+      try {
+        await api(`/admin/users/${encodeURIComponent(uid)}`, { method: "PATCH", json: { password: pw } });
+        document.getElementById("pwNew").value = "";
+        toast("Password changed. That user is signed out everywhere.");
+      } catch (err) { toast(err.message); }
+      finally { btn.disabled = false; }
+    });
     app.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", async () => {
       try { await startViewAs(btn.dataset.view); }
       catch (err) { toast(err.message); }

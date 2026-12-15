@@ -211,6 +211,7 @@ class WatermarkBody(BaseModel):
 class AdminUserPatch(BaseModel):
     role: Optional[str] = None
     disabled: Optional[bool] = None
+    password: Optional[str] = Field(default=None, max_length=256)  # reset by an administrator
 
 
 # -- app factory -----------------------------------------------------------------
@@ -426,6 +427,18 @@ def create_app(settings: Optional[Settings] = None, start_worker: Optional[bool]
             changes["disabled"] = 1 if body.disabled else 0
             if body.disabled:
                 revoke_all(s.db, user_id)
+        if body.password is not None:
+            if user_id == admin["id"]:
+                raise HTTPException(400, "Change your own password on the Account page")
+            if row["role"] == "admin":
+                raise HTTPException(400, "You cannot change another administrator's password here")
+            try:
+                check_password_rules(body.password)
+            except AuthError as exc:
+                raise HTTPException(exc.status, str(exc))
+            changes["password_hash"] = hash_password(body.password)
+            revoke_all(s.db, user_id)  # the account is signed out everywhere
+            _audit(s, admin["id"], "reset_password", user_id)
         if changes:
             cols = ", ".join(f"{k} = ?" for k in changes)
             s.db.run(f"UPDATE users SET {cols} WHERE id = ?", (*changes.values(), user_id))

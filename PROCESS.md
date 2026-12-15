@@ -670,6 +670,11 @@ Worker servers were pointed at the same database after the main server, using th
 - Each server has an 8 GB root disk. The S3 download cache is pruned: copies older than 6 hours are deleted before each new download. If a worker still runs out of space, check `sudo du -sh /var/lib/clipper/s3-cache /var/lib/clipper/work`.
 - The main server also holds the Puppeteer install and the OS. Clear the apt cache with `sudo apt-get clean` when it passes 80%.
 
+### 17.5 Changing a user's password (admin)
+
+- On the Admin page, use "Change a user's password": pick the user, type a new password of at least 10 characters, and press Change password. That user is signed out everywhere, and the reset is recorded in the audit list (without the password).
+- The admin changes their own password on the Account page. Another admin's password cannot be changed from the Admin page.
+
 ## Appendix A: what each setting does
 
 | Setting | Default | Meaning |

@@ -144,3 +144,36 @@ def test_watermark_covers_are_off_until_the_admin_turns_them_on(auth_env, monkey
         assert c.put(f"/api/projects/{pid}/covers", json=body,
                      headers=_bearer(user["access_token"])).status_code != 403
         c.put("/api/admin/watermark-covers", json={"open": False}, headers=_bearer(admin_token))
+
+
+def test_admin_resets_another_users_password_and_they_are_signed_out(auth_env, monkeypatch):
+    NEW = "a brand new passphrase"
+    with TestClient(_client(monkeypatch)) as c:
+        admin_token, admin = _sign_in_as_admin(c)
+        member = c.post("/api/auth/register", json={"email": "member@example.com", "password": PASSWORD}).json()
+        member_id = member["user"]["id"]
+        refresh = c.cookies.get("clipper_refresh")  # the member's sign-in on this device
+        assert refresh
+
+        too_short = c.patch(f"/api/admin/users/{member_id}", json={"password": "short"}, headers=_bearer(admin_token))
+        assert too_short.status_code == 400
+
+        own = c.patch(f"/api/admin/users/{admin['id']}", json={"password": NEW}, headers=_bearer(admin_token))
+        assert own.status_code == 400  # the admin uses the Account page for their own password
+
+        done = c.patch(f"/api/admin/users/{member_id}", json={"password": NEW}, headers=_bearer(admin_token))
+        assert done.status_code == 200
+
+        old_login = c.post("/api/auth/login", json={"email": "member@example.com", "password": PASSWORD})
+        assert old_login.status_code == 401
+        new_login = c.post("/api/auth/login", json={"email": "member@example.com", "password": NEW})
+        assert new_login.status_code == 200
+
+        # The member's earlier sign-in (its refresh token) no longer works after the reset.
+        c.cookies.clear()
+        c.cookies.set("clipper_refresh", refresh, path="/api/auth")
+        stale = c.post("/api/auth/refresh")
+        assert stale.status_code == 401
+        audit = c.get("/api/admin/audit?limit=30", headers=_bearer(admin_token)).json()["events"]
+        assert any(e["action"] == "reset_password" for e in audit)
+        assert NEW not in str(audit)  # the password itself is never logged
