@@ -93,6 +93,11 @@ def download_platform_link(url: str, work: Path, ffmpeg_location: str, max_bytes
         if cookie_path and Path(cookie_path).is_file():
             options["cookiefile"] = str(cookie_path)
         with yt_dlp.YoutubeDL(options) as ydl:
+            # A live stream that is still going never ends, so the download would hold a worker slot
+            # forever. Check first and refuse it. A stream that has finished can still be used.
+            info = ydl.extract_info(url, download=False) or {}
+            if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
+                raise MediaError("This is a live stream that has not finished. Use a video that has finished.")
             ydl.download([url])
         found = sorted(work.glob("platform.*"))
         found = [f for f in found if f.suffix.lower() in (".mp4", ".mov", ".webm", ".mkv")]
